@@ -19,7 +19,8 @@
     "migrate": "node dist/cli.js migrate",
     "discover": "node dist/cli.js discover",
     "run": "node dist/cli.js run",
-    "record": "node dist/cli.js record"
+    "record": "node dist/cli.js record",
+    "export:csv": "node scripts/export-csv.mjs"
   },
   "dependencies": {
     "@fastify/swagger": "^9.5.0",
