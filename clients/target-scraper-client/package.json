@@ -1,0 +1,15 @@
+{
+  "name": "@org/target-scraper-client",
+  "version": "1.0.0",
+  "description": "Typed client for the target_scraper REST API",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc index.ts --outDir dist --declaration --module NodeNext --moduleResolution NodeNext --target ES2022 --lib ES2022,DOM"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0"
+  }
+}

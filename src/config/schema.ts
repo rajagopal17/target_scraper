@@ -1,0 +1,102 @@
+import { z } from 'zod';
+
+const int = z.number().int().nonnegative();
+
+export const SiteBudgetSchema = z.object({
+  listingPages: int,
+  detailPages: int,
+  navRetries: int,
+  loginAttempts: int,
+  llmCalls: int,
+  llmTokens: int,
+  selfHealAttempts: int,
+  wallClockSec: int,
+  requestDelayMs: z.tuple([int, int]),
+}).strict();
+export type SiteBudget = z.infer<typeof SiteBudgetSchema> & { totalPages?: number };
+
+export const BudgetOverridesSchema = SiteBudgetSchema.partial();
+export type BudgetOverrides = z.infer<typeof BudgetOverridesSchema>;
+
+export const GlobalCapsSchema = z.object({
+  listingPages: int,
+  detailPages: int,
+  navRetries: int,
+  loginAttempts: int,
+  llmCalls: int,
+  llmTokensPerSite: int,
+  llmTokensPerRun: int,
+  wallClockSecPerRun: int,
+}).strict();
+export type GlobalCaps = z.infer<typeof GlobalCapsSchema>;
+
+const TierSchema = z.object({
+  provider: z.enum(['openai', 'anthropic', 'fake']),
+  model: z.string().min(1),
+  maxOutputTokens: z.number().int().positive(),
+  /** For reasoning models (e.g. gpt-5 family): minimal | low | medium | high. Reasoning tokens count toward maxOutputTokens. */
+  reasoningEffort: z.enum(['minimal', 'low', 'medium', 'high']).optional(),
+});
+
+export const ScraperConfigSchema = z.object({
+  timezone: z.string().min(1),
+  schedule: z.string().min(1),
+  api: z.object({ port: z.number().int().positive(), apiKeyEnv: z.string().min(1) }),
+  db: z.object({ path: z.string().min(1) }),
+  contextFile: z.string().min(1),
+  llm: z.object({
+    cheap: TierSchema,
+    smart: TierSchema,
+    pricing: z.record(z.object({
+      input: z.number().nonnegative(),
+      output: z.number().nonnegative(),
+      cachedInput: z.number().nonnegative().optional(),
+    })).default({}),
+  }),
+  budgets: z.object({
+    perSiteDefault: SiteBudgetSchema,
+    globalCaps: GlobalCapsSchema,
+    discovery: z.object({ pages: int, llmTokens: int }),
+  }),
+  prefilter: z.object({
+    excludeKeywords: z.array(z.string()),
+    includeOverrideKeywords: z.array(z.string()),
+  }),
+  pdf: z.object({
+    maxPerProject: int,
+    maxPages: int,
+    maxChars: int,
+    namePattern: z.string(),
+  }),
+  userAgent: z.string().min(1),
+});
+export type ScraperConfig = z.infer<typeof ScraperConfigSchema>;
+
+export const SiteIdSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{1,62}$/, 'id must be a lowercase slug');
+
+export const SiteInputSchema = z.object({
+  id: SiteIdSchema,
+  name: z.string().min(1),
+  entryUrl: z.string().url(),
+  hint: z.string().optional(),
+  auth: z.enum(['none', 'form', 'optional']).default('none'),
+  credentialRef: z.string().regex(/^[A-Z0-9_]+$/, 'credentialRef must be UPPER_SNAKE').optional(),
+  attachments: z.boolean().default(false),
+  enabled: z.boolean().default(true),
+  budgetOverrides: BudgetOverridesSchema.optional(),
+}).superRefine((s, ctx) => {
+  if (s.auth !== 'none' && !s.credentialRef) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['credentialRef'], message: 'credentialRef is required when auth != none' });
+  }
+});
+export type SiteInput = z.infer<typeof SiteInputSchema>;
+
+export const SitesFileSchema = z.array(SiteInputSchema);
+
+export type SiteStatus = 'new' | 'ready' | 'needs_approval' | 'blocked' | 'auth_failed' | 'needs_manual_login';
+
+export interface Site extends SiteInput {
+  status: SiteStatus;
+  createdAt: string;
+  updatedAt: string;
+}

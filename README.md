@@ -1,0 +1,68 @@
+# target_scraper
+
+Microservice that visits procurement/funding sites one at a time, keeps non-capital-intensive opportunities that are
+not yet expired, and stores them in SQLite in the fixed 12-column format. The first run on a site uses an LLM to
+**discover** a versioned skill file (scraping recipe). A human **approves** it, and later runs then execute it
+deterministically with little LLM use. See [DESIGN.md](DESIGN.md) and [SPEC.md](SPEC.md).
+
+## Run with Docker
+
+```powershell
+Copy-Item .env.example .env   # then set SCRAPER_API_KEY, OPENAI_API_KEY (and SESSION_KEY for login sites)
+docker compose up -d --build
+curl http://localhost:8085/api/v1/health
+```
+
+Volumes: `./data` (SQLite + encrypted sessions), `./skills` (skill YAML), `./logs`, `./test/fixtures` (recordings).
+API docs: `http://localhost:8085/api/v1/docs`. Every route except `/health` and `/docs` needs header `x-api-key`.
+
+Offline test suite (zero network, zero tokens, real Chromium for the fetcher tests):
+
+```powershell
+docker compose --profile test run --rm test
+```
+
+## Onboarding a site (Phase 1: `adb_cms`, `unwomen_pi`, seeded from `config/sites.yaml`)
+
+1. `POST /api/v1/sites/:id/discover` → `202 {runId}`. The draft and dry-run report appear in `GET /api/v1/attention`.
+2. Review `GET /api/v1/skills/:id/1`: sample rows, exclusions, fill rates, items to confirm by eye.
+3. `POST /api/v1/skills/:id/1/approve {"approvedBy":"you"}`
+4. `POST /api/v1/runs {"siteIds":["id"],"dryRun":true}` → inspect → scheduled runs take over (daily 06:00 IST).
+5. Commit the fixtures saved under `test/fixtures/<id>/`.
+
+CLI inside the container: `docker compose exec scraper node dist/cli.js discover --site adb_cms`
+(`run [--site id] [--dry-run]`, `record --site id`, `migrate`).
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/config` | YAML + zod config, sites, extraction-context loader (F1) |
+| `src/log` | pino logger with redaction, audit logger (F2) |
+| `src/security` | env credential provider, AES-256-GCM session store (F3) |
+| `src/db` | SQLite schema/migrations, repository (F4) |
+| `src/llm` | provider adapter: OpenAI structured outputs, repair, retries, record/replay (F5) |
+| `src/core` | budget guard (F6), orchestrator + scheduler (F15), errors, types |
+| `src/browser` | Playwright fetcher, politeness, robots.txt, challenge detection (F7) |
+| `src/extract` | cleaner (F8), prefilter / LLM extract / normalizer / validator / dedup pipeline (F11) |
+| `src/pdf` | PDF enrichment (F12) |
+| `src/skills` | skill schema + store (F9), executor (F10), discovery (F13), self-heal (F14) |
+| `src/api` | Fastify REST API + OpenAPI (F16) |
+| `clients/target-scraper-client` | typed host client (F19) |
+
+## Deviations from SPEC (deliberate)
+
+- **LLM secret guard**: SPEC says reject any prompt matching `/password|passwd|cookie/i`. Almost every page has a
+  cookie banner or a "Forgot password?" link, so that rule would block every call. The guard instead rejects
+  key/value-shaped secrets (`password: …`, `Cookie: sid=…`) and any credential value loaded in this process.
+- **Models / output tokens**: pinned `gpt-5-mini` (cheap) and `gpt-5` (smart). These are reasoning models, and
+  reasoning tokens count against the output limit, so `maxOutputTokens` is 8000/16000 (not 2000/4000), with
+  `reasoningEffort` set to minimal/low. Pricing in the config is an estimate; check it against your contract.
+- **Expired before LLM**: items whose listing deadline is already past are dropped before the LLM call, which saves
+  tokens. The result is the same as in SPEC.
+- **Per-item cache**: unchanged listing items, keyed `item:<url>` in `page_cache`, skip detail fetches and LLM calls
+  on re-runs. This is how a second run costs ≤ 10% of the first.
+- `/api/v1/docs` is public, so the Swagger UI can load in a browser. It holds the schema only, no data.
+- `pdf-parse` is v2: v1.1.1 cannot parse any PDF on the Node 26 that ships in the Playwright image.
+- Test fixtures under `test/fixtures/synthetic/` are hand-written copies of the Phase 1 page *shapes*, not
+  recordings of the real sites. Real recordings come from discovery or `record`.

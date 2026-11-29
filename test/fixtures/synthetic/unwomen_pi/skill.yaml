@@ -1,0 +1,28 @@
+site_id: unwomen_pi
+version: 1
+tier: 3
+generated_by: { origin: manual, model: none, at: "2026-11-29T06:00:00+05:30" }
+auth: { type: none }
+navigation:
+  - { action: goto, url: "https://www.unwomen.org/en/about-us/programme-implementation#current" }
+listing:
+  source: html
+  item_selector: "ul.calls li.call"
+  sort: unknown
+  pagination: { type: none, max_pages: 1 }
+  fields:
+    project_name: { selector: "a", attr: text }
+    related_url: { selector: "a", attr: href }
+    deadline: { selector: ".meta", attr: text, parse: date }
+    location: { fallback: llm }
+    sector: { fallback: llm }
+    expertise: { fallback: llm }
+    consultant_type: { fallback: llm }
+    engagement_period_months: { fallback: llm }
+    published_date: { fallback: llm }
+detail: { open: when_needed }
+attachments: { enabled: true, link_selector: "a[href$='.pdf']" }
+drift_signatures:
+  - { type: selector_present, selector: "ul.calls", where: listing }
+  - { type: text_present, text: "Current calls", where: listing }
+notes: "synthetic test skill"

@@ -1,0 +1,47 @@
+import type { StorageState } from '../security/session-store.js';
+
+export interface PageSnapshot {
+  url: string;
+  finalUrl: string;
+  status: number;
+  html: string;
+  title: string;
+  fetchedAt: string;
+}
+
+export interface NetworkEntry { url: string; status: number; contentType: string; body: unknown; }
+export interface NetworkLog { entries: NetworkEntry[]; }
+
+export type PageKind = 'listing' | 'detail';
+
+/** One tab per site. Implemented by Playwright (prod) and FakeSiteSession (tests). */
+export interface SiteSession {
+  readonly siteId: string;
+  goto(url: string, kind: PageKind): Promise<PageSnapshot>;
+  /** Re-read the current page without navigating (after clicks / waits). */
+  snapshot(): Promise<PageSnapshot>;
+  click(selector: string, opts?: { kind?: PageKind; timeoutMs?: number }): Promise<PageSnapshot>;
+  fill(selector: string, value: string, opts?: { timeoutMs?: number }): Promise<void>;
+  press(selector: string, key: string): Promise<void>;
+  waitFor(selector: string, timeoutMs?: number): Promise<boolean>;
+  exists(selector: string): Promise<boolean>;
+  fetchJson(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<unknown>;
+  fetchText(url: string): Promise<{ status: number; text: string; contentType: string }>;
+  download(url: string, maxBytes: number): Promise<Buffer>;
+  captureNetwork(): NetworkLog;
+  storageState(): Promise<StorageState>;
+  close(): Promise<void>;
+}
+
+export interface OpenOptions {
+  storageState?: StorageState | null;
+  budget?: import('../core/budget.js').BudgetGuard;
+  respectRobots?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface Fetcher {
+  open(siteId: string, opts: OpenOptions): Promise<SiteSession>;
+  close(): Promise<void>;
+  healthy(): Promise<boolean>;
+}

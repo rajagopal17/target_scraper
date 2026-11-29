@@ -1,0 +1,53 @@
+timezone: Asia/Kolkata
+schedule: "0 6 * * *"            # cron, in timezone above
+api:
+  port: 8085
+  apiKeyEnv: SCRAPER_API_KEY
+db:
+  path: data/projects.db
+contextFile: extractor_context.md
+llm:
+  # Pinned at build (2026-11-29). Change here only; no code change needed.
+  # gpt-5 family are reasoning models: reasoning tokens count toward maxOutputTokens, so these are higher
+  # than SPEC's 2000/4000 (a 10-item batch alone needs ~2.5k output tokens).
+  cheap: { provider: openai, model: "gpt-5-mini", maxOutputTokens: 8000, reasoningEffort: minimal }
+  # The OpenAI project has no gpt-5 access (checked 2026-11-29); gpt-5.4-mini is the strongest model available to it.
+  smart: { provider: openai, model: "gpt-5.4-mini", maxOutputTokens: 16000, reasoningEffort: low }
+  pricing:                         # USD per 1M tokens, for cost estimates — verify against your contract
+    "gpt-5-mini": { input: 0.25, cachedInput: 0.025, output: 2.0 }
+    "gpt-5.4-mini": { input: 0.75, cachedInput: 0.075, output: 4.5 }   # estimate — not verified
+budgets:
+  perSiteDefault:
+    listingPages: 10
+    detailPages: 50
+    navRetries: 2
+    loginAttempts: 2               # 1 try + 1 retry
+    llmCalls: 60
+    llmTokens: 150000
+    selfHealAttempts: 1
+    wallClockSec: 600
+    requestDelayMs: [2000, 3000]
+  globalCaps:
+    listingPages: 25
+    detailPages: 150
+    navRetries: 3
+    loginAttempts: 2
+    llmCalls: 200
+    llmTokensPerSite: 500000
+    llmTokensPerRun: 500000
+    wallClockSecPerRun: 3600
+  discovery:
+    pages: 15
+    llmTokens: 300000
+prefilter:
+  excludeKeywords: ["civil works","construction of","supply and installation",
+    "supply, installation","machinery","equipment installation","EPC",
+    "rehabilitation of road","building works","procurement of vehicles"]
+  includeOverrideKeywords: ["consultant","consulting services","technical assistance",
+    "evaluation","assessment","study","training","capacity building","monitoring"]
+pdf:
+  maxPerProject: 1
+  maxPages: 3
+  maxChars: 12000
+  namePattern: "(?i)(tor|terms of reference|rfp|eoi|call for proposal|cfp)"
+userAgent: "target_scraper/1.0 (+contact: procurement-bot@example.org)"

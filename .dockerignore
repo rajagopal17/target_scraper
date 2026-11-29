@@ -1,0 +1,10 @@
+node_modules
+dist
+coverage
+data
+logs
+.env
+.env.*
+.git
+graphify-out
+**/*.har

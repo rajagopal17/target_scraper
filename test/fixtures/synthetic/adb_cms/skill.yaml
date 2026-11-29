@@ -1,0 +1,30 @@
+site_id: adb_cms
+version: 1
+tier: 3
+generated_by: { origin: manual, model: none, at: "2026-11-29T06:00:00+05:30" }
+auth: { type: none }
+navigation:
+  - { action: goto, url: "https://cms.adb.org/consulting?page=1" }
+  - { action: wait_for, selector: "table.results tbody tr" }
+listing:
+  source: html
+  item_selector: "table.results tbody tr"
+  sort: newest_first
+  pagination: { type: next_button, selector: "a.next", max_pages: 10 }
+  fields:
+    project_name: { selector: "td:nth-child(2) a", attr: text }
+    related_url: { selector: "td:nth-child(2) a", attr: href }
+    location: { selector: "td:nth-child(3)", attr: text }
+    consultant_type: { selector: "td:nth-child(4)", attr: text, fallback: llm }
+    deadline: { selector: "td:nth-child(5)", attr: text, parse: date, formats: ["dd MMM yyyy"] }
+    published_date: { fallback: llm }
+    sector: { fallback: llm }
+    expertise: { fallback: llm }
+    engagement_period_months: { fallback: llm }
+detail: { open: when_needed, content_selector: "main" }
+attachments: { enabled: false }
+drift_signatures:
+  - { type: selector_present, selector: "table.results", where: listing }
+  - { type: min_items, value: 1, where: listing_first_page }
+  - { type: text_present, text: "Consulting", where: listing }
+notes: "synthetic test skill"

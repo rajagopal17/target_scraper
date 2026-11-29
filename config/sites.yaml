@@ -1,0 +1,14 @@
+- id: adb_cms
+  name: ADB CMS – Consulting Opportunities
+  entryUrl: https://cms.adb.org
+  hint: "From cms.adb.org navigate to Consulting Opportunities; listing of consulting notices with country, expertise, deadline. Public listing only"
+  auth: none
+  attachments: false
+  enabled: true
+- id: unwomen_pi
+  name: UN Women – Programme Implementation (current)
+  entryUrl: https://www.unwomen.org/en/about-us/programme-implementation#current
+  hint: "Current calls for proposals; items link to PDFs or detail pages, often per country office"
+  auth: none
+  attachments: true
+  enabled: true

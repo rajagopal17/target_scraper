@@ -1,0 +1,23 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`page cleaner (F8) > snapshot: ADB listing 1`] = `
+"# Consulting Opportunities
+
+| Ref | Title | Country | Type | Deadline |
+| --- | --- | --- | --- | --- |
+| 12345 | [Gender Equality Assessment Consultant](https://cms.adb.org/notice/12345) | INDIA | Individual | 15 Jan 2027 |
+| 12346 | [Construction of Rural Roads Package 3 Supervision](https://cms.adb.org/notice/12346) | Nepal | Firm | 20 Jan 2027 |
+| 12347 | [Climate Finance Technical Assistance Specialist](https://cms.adb.org/notice/12347) | viet nam | Individual | 10 Nov 2026 |
+| 12348 | [Supply and installation of solar water pumps](https://cms.adb.org/notice/12348) | Bangladesh | Firm | 05 Feb 2027 |
+| 12349 | [Health Systems Strengthening Firm](https://cms.adb.org/notice/12349) | Philippines | Firm | 28 Feb 2027 |
+
+[Next](https://cms.adb.org/consulting?page=2)"
+`;
+
+exports[`page cleaner (F8) > snapshot: UN Women listing 1`] = `
+"## Current calls for proposals
+
+- [Call for proposals: Ending gender-based violence programme implementation – Kenya](https://www.unwomen.org/sites/default/files/2026-12/cfp-kenya-gbv.pdf) Deadline: 30 December 2026
+- [Call for proposals: Women's economic empowerment programme – India](https://www.unwomen.org/en/about-us/programme-implementation/cfp-india-wee)
+- [Call for proposals: Disaster resilience for women – Fiji](https://www.unwomen.org/en/about-us/programme-implementation/cfp-fiji-old) Deadline: 1 October 2026"
+`;

@@ -1,0 +1,40 @@
+services:
+  scraper:
+    build:
+      context: .
+      target: runtime
+    image: target_scraper:latest
+    container_name: target_scraper
+    ports:
+      - "8085:8085"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      SCRAPER_API_KEY: ${SCRAPER_API_KEY:-dev-local-key}
+      SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
+      LLM_MODE: ${LLM_MODE:-live}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      TZ: Asia/Kolkata
+    volumes:
+      - ./data:/app/data
+      - ./skills:/app/skills
+      - ./logs:/app/logs
+      - ./test/fixtures:/app/test/fixtures
+      - ./config:/app/config:ro
+      - ./extractor_context.md:/app/extractor_context.md:ro
+    init: true
+    stop_grace_period: 60s
+    restart: unless-stopped
+
+  # Offline test suite: `docker compose --profile test run --rm test`
+  test:
+    profiles: ["test"]
+    build:
+      context: .
+      target: test
+    image: target_scraper:test
+    ipc: host
+    environment:
+      LLM_MODE: live
+      LOG_LEVEL: silent

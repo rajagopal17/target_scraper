@@ -1,0 +1,312 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import type { ExtractionContext } from '../config/context.js';
+import { effectiveBudget } from '../config/load.js';
+import type { ScraperConfig, Site } from '../config/schema.js';
+import type { Fetcher, SiteSession } from '../browser/types.js';
+import type { Repository } from '../db/repository.js';
+import { processCandidates, type Enricher } from '../extract/pipeline.js';
+import { todayInZone } from '../extract/normalize.js';
+import type { LlmProvider } from '../llm/types.js';
+import type { AuditLogger } from '../log/audit.js';
+import type { Logger } from '../log/logger.js';
+import { enrichFromPdf } from '../pdf/enrich.js';
+import type { CredentialProvider, SecretRegistry } from '../security/credentials.js';
+import type { SessionStore } from '../security/session-store.js';
+import { DiscoveryAgent } from '../skills/discovery.js';
+import { executeSkill, type ExecCtx } from '../skills/executor.js';
+import { scrubHtml } from '../skills/recording.js';
+import type { SkillFile } from '../skills/schema.js';
+import { classifyDrift, selfHeal } from '../skills/selfheal.js';
+import type { SkillStore } from '../skills/store.js';
+import type { ExecuteResult } from '../skills/types.js';
+import { BudgetGuard, RunBudget } from './budget.js';
+import {
+  AbortedError, AuthFailedError, BudgetExceededError, CredentialMissingError, DriftError, RunInProgressError, SiteBlockedError,
+} from './errors.js';
+import { emptyCounts, nowIso, type Counts, type RunStatus, type SiteRunStatus } from './types.js';
+
+export interface RunOptions {
+  siteIds?: string[];
+  dryRun?: boolean;
+  trigger: 'cron' | 'api' | 'cli';
+  mode?: 'normal' | 'discover';
+}
+
+export interface OrchestratorDeps {
+  repo: Repository;
+  store: SkillStore;
+  llm: LlmProvider;
+  audit: AuditLogger;
+  logger: Logger;
+  credentials: CredentialProvider;
+  sessionStore: SessionStore;
+  secrets: SecretRegistry;
+  loadConfig: () => ScraperConfig;
+  loadContext: (config: ScraperConfig) => ExtractionContext;
+  fetcherFactory: (config: ScraperConfig) => Fetcher;
+  fixturesRoot: string;
+  today?: () => string;
+}
+
+export interface SiteSummary {
+  site_id: string;
+  status: SiteRunStatus;
+  skill_version: number | null;
+  counts: Counts;
+  tokens: number;
+  cost_usd: number;
+  error?: string;
+}
+
+const SKIP_STATUSES = new Set(['blocked', 'needs_manual_login', 'auth_failed']);
+const ERROR_STATUSES = new Set<SiteRunStatus>(['error', 'budget_exceeded', 'auth_failed', 'needs_manual_login', 'drift_stopped', 'blocked']);
+
+export class Orchestrator {
+  private active: { runId: string; promise: Promise<void>; controller: AbortController } | null = null;
+
+  constructor(private readonly d: OrchestratorDeps) {}
+
+  get currentRunId(): string | null {
+    return this.active?.runId ?? null;
+  }
+
+  /** Acquires the lock synchronously (throws RunInProgressError), then runs in the background. */
+  startRun(opts: RunOptions): { runId: string } {
+    const config = this.d.loadConfig();          // hot reload
+    const context = this.d.loadContext(config);
+    this.d.llm.configure?.(config);
+    const runId = randomUUID();
+    if (this.active) throw new RunInProgressError(this.active.runId); // in-process guard in addition to the DB lock
+    const staleMs = (config.budgets.globalCaps.wallClockSecPerRun + 300) * 1000;
+    const { tookOver } = this.d.repo.acquireLock(runId, staleMs);
+    if (tookOver) {
+      this.d.logger.warn({ runId, previous: tookOver }, 'stale run lock taken over');
+      this.d.audit.record({ event: 'lock_takeover', runId, details: { previous: tookOver } });
+    }
+    this.d.repo.createRun({ id: runId, trigger: opts.trigger, dryRun: !!opts.dryRun, contextHash: context.hash });
+    this.d.audit.record({ event: 'run_started', runId, details: { trigger: opts.trigger, dryRun: !!opts.dryRun, siteIds: opts.siteIds ?? null, mode: opts.mode ?? 'normal' } });
+    const controller = new AbortController();
+    const promise = this.execute(runId, opts, config, context, controller.signal)
+      .catch((e) => {
+        this.d.logger.error({ runId, err: (e as Error).message }, 'run failed');
+        this.d.repo.finishRun(runId, 'failed', { error: (e as Error).message });
+      })
+      .finally(() => {
+        this.d.repo.releaseLock(runId);
+        this.active = null;
+      });
+    this.active = { runId, promise, controller };
+    return { runId };
+  }
+
+  async waitForRun(runId?: string): Promise<void> {
+    if (this.active && (!runId || this.active.runId === runId)) await this.active.promise;
+  }
+
+  /** SIGTERM: abort the current site, record `aborted`, release the lock. */
+  async shutdown(timeoutMs = 30_000): Promise<void> {
+    const a = this.active;
+    if (!a) return;
+    a.controller.abort(new AbortedError());
+    await Promise.race([a.promise, new Promise((r) => setTimeout(r, timeoutMs).unref())]);
+    this.d.repo.releaseLock(a.runId);
+  }
+
+  private today(config: ScraperConfig): string {
+    return this.d.today?.() ?? todayInZone(config.timezone);
+  }
+
+  private async execute(runId: string, opts: RunOptions, config: ScraperConfig, context: ExtractionContext, signal: AbortSignal): Promise<void> {
+    const caps = config.budgets.globalCaps;
+    const runBudget = new RunBudget(caps.llmTokensPerRun, caps.wallClockSecPerRun);
+    const all = this.d.repo.listSites();
+    const explicit = opts.siteIds?.length ? opts.siteIds : null;
+    const sites = explicit
+      ? explicit.map((id) => all.find((s) => s.id === id)).filter((s): s is Site => !!s)
+      : all.filter((s) => s.enabled);
+    const summary: SiteSummary[] = [];
+    let aborted = false;
+    const fetcher = this.d.fetcherFactory(config);
+    try {
+      for (const site of sites) {
+        const startedAt = nowIso();
+        const skip = (status: SiteRunStatus, error: string) => {
+          this.d.repo.upsertSiteRun({ runId, siteId: site.id, status, counts: emptyCounts(), startedAt, finishedAt: nowIso(), error });
+          summary.push({ site_id: site.id, status, skill_version: null, counts: emptyCounts(), tokens: 0, cost_usd: 0, error });
+        };
+        if (signal.aborted) { aborted = true; skip('aborted', 'run aborted'); continue; }
+        if (runBudget.exhausted()) { skip('skipped', 'run budget exhausted'); continue; }
+        if (!explicit && SKIP_STATUSES.has(site.status)) { skip('skipped', `site status ${site.status}`); continue; }
+        const r = await this.runSite(site, runId, opts, config, context, fetcher, runBudget, signal, startedAt);
+        summary.push(r);
+        if (r.status === 'aborted') aborted = true;
+      }
+    } finally {
+      await fetcher.close();
+    }
+    const today = this.today(config);
+    const expiredMarked = opts.dryRun ? 0 : this.d.repo.markExpired(today);
+    const totals = summary.reduce((t, s) => ({
+      new: t.new + s.counts.new, updated: t.updated + s.counts.updated,
+      tokens: t.tokens + s.tokens, cost_usd: Math.round((t.cost_usd + s.cost_usd) * 1e6) / 1e6,
+    }), { new: 0, updated: 0, tokens: 0, cost_usd: 0 });
+    const status: RunStatus = aborted ? 'aborted'
+      : summary.some((s) => ERROR_STATUSES.has(s.status)) ? 'completed_with_errors' : 'completed';
+    this.d.repo.finishRun(runId, status, { sites: summary, totals, expired_marked: expiredMarked });
+    this.d.audit.record({ event: 'run_finished', runId, details: { status, totals } });
+    this.d.logger.info({ runId, status, totals }, 'run finished');
+  }
+
+  private enricher(site: Site, skill: SkillFile | undefined, session: SiteSession, guard: BudgetGuard, config: ScraperConfig, runId: string): Enricher | undefined {
+    if (!site.attachments) return undefined;
+    return (c, fields) => enrichFromPdf({ config, llm: this.d.llm, logger: this.d.logger }, site, skill, session, guard, c, fields,
+      { runId, siteId: site.id, skillVersion: skill?.version, budget: guard });
+  }
+
+  private saveDriftFixture(siteId: string, runId: string, html: string | undefined): void {
+    if (!html) return;
+    try {
+      const dir = path.join(this.d.fixturesRoot, siteId);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, `drift_${runId}.html`), scrubHtml(html), 'utf8');
+    } catch (e) {
+      this.d.logger.warn({ siteId, err: (e as Error).message }, 'could not save drift fixture');
+    }
+  }
+
+  private async runSite(site: Site, runId: string, opts: RunOptions, config: ScraperConfig, context: ExtractionContext,
+    fetcher: Fetcher, runBudget: RunBudget, signal: AbortSignal, startedAt: string): Promise<SiteSummary> {
+    const { repo, store, logger, audit } = this.d;
+    const caps = config.budgets.globalCaps;
+    const today = this.today(config);
+    let status: SiteRunStatus = 'ok';
+    let counts: Counts = emptyCounts();
+    let skillVersion: number | null = null;
+    let error: string | undefined;
+    let guard: BudgetGuard | null = null;
+    let session: SiteSession | null = null;
+    const log = logger.child({ runId, siteId: site.id });
+    try {
+      const approved = opts.mode === 'discover' ? null : store.latestApproved(site.id);
+      const eff = effectiveBudget(config.budgets.perSiteDefault, caps, site.budgetOverrides, approved?.skill.budget);
+      for (const w of eff.warnings) log.warn(w);
+
+      if (!approved) {
+        // F13 discovery (draft + dry run), no writes to projects
+        const disc = config.budgets.discovery;
+        guard = new BudgetGuard({ ...eff.budget, listingPages: disc.pages, detailPages: disc.pages, totalPages: disc.pages, llmTokens: disc.llmTokens, llmCalls: caps.llmCalls }, runBudget, Date.now, signal);
+        session = await fetcher.open(site.id, { budget: guard, respectRobots: site.auth === 'none', signal: guard.signal });
+        const agent = new DiscoveryAgent({
+          repo, llm: this.d.llm, store, config, context, logger: log, fixturesRoot: this.d.fixturesRoot, smartModel: config.llm.smart.model,
+        });
+        const res = await agent.run(site, session, runId, guard, { today, enrich: this.enricher(site, undefined, session, guard, config, runId) });
+        skillVersion = res.version ?? null;
+        if (res.report.counts) counts = { ...emptyCounts(), seen: res.report.counts.seen, excluded: res.report.counts.excluded, expired: res.report.counts.expired, review: res.report.counts.review, new: res.report.counts.included };
+        if (res.status === 'drafted') status = 'discovery_drafted';
+        else if (res.status === 'budget_exceeded') {
+          status = 'budget_exceeded';
+          error = res.error;
+          repo.upsertAttention('budget_exceeded', site.id, 'discovery', `discovery stopped at budget: ${res.error}`);
+        } else { status = 'error'; error = res.error; }
+        return this.finishSite(site, runId, startedAt, status, counts, skillVersion, error);
+      }
+
+      // approved skill run
+      let skill = approved.skill;
+      skillVersion = skill.version;
+      guard = new BudgetGuard(eff.budget, runBudget, Date.now, signal);
+      const storageState = site.auth === 'form' ? await this.d.sessionStore.load(site.id) : null;
+      session = await fetcher.open(site.id, { budget: guard, storageState, respectRobots: site.auth === 'none', signal: guard.signal });
+      const ctx: ExecCtx = {
+        site, repo, runId, today, logger: log, budget: guard, credentials: this.d.credentials,
+        sessionStore: this.d.sessionStore, secrets: this.d.secrets, previousSeen: repo.previousSeen(site.id, runId),
+      };
+      let exec: ExecuteResult = await executeSkill(skill, session, ctx);
+      const drift = classifyDrift(exec.driftSignals);
+      if (drift === 'auth' || drift === 'navigation') {
+        throw new DriftError(drift, exec.driftSignals.map((s) => s.detail).join('; '));
+      }
+      if (drift === 'selector') {
+        const reason = exec.driftSignals.map((s) => s.detail).join('; ');
+        if (!guard.canConsume('selfHeal') || !exec.firstPageHtml) {
+          this.saveDriftFixture(site.id, runId, exec.firstPageHtml);
+          throw new DriftError('selector', `${reason} (no self-heal attempts left)`);
+        }
+        guard.consume('selfHeal');
+        const healed = await selfHeal(this.d.llm, skill, exec.driftSignals,
+          { url: exec.firstPageUrl ?? site.entryUrl, finalUrl: exec.firstPageUrl ?? site.entryUrl, status: 200, html: exec.firstPageHtml, title: '', fetchedAt: nowIso() },
+          { runId, siteId: site.id, budget: guard, skillVersion: skill.version }, config.llm.smart.model);
+        if (!healed) {
+          this.saveDriftFixture(site.id, runId, exec.firstPageHtml);
+          throw new DriftError('selector', `${reason} (self-heal failed)`);
+        }
+        const v = store.saveDraft(site.id, healed, 'selfheal', { reason, signals: exec.driftSignals, from_version: skill.version });
+        skill = { ...healed, version: v };
+        skillVersion = v;
+        audit.record({ event: 'skill_used_unapproved', siteId: site.id, runId, details: { version: v, approved: approved.skill.version } });
+        repo.upsertAttention('unapproved_recipe_used', site.id, `v${v}`, `selector drift (${reason}); self-healed draft v${v} used once in run ${runId}; approve or reject it`);
+        exec = await executeSkill(skill, session, { ...ctx, previousSeen: null });
+        if (exec.driftSignals.length) throw new DriftError('selector', `healed recipe still drifts: ${exec.driftSignals.map((s) => s.detail).join('; ')}`);
+        status = 'unapproved_recipe';
+      }
+      const pipe = await processCandidates(
+        { repo, llm: this.d.llm, config, context, logger: log },
+        { candidates: exec.candidates, site, skill, runId, dryRun: !!opts.dryRun, budget: guard, today, enrich: this.enricher(site, skill, session, guard, config, runId) },
+      );
+      counts = pipe.counts;
+      if (counts.review > 0 && !opts.dryRun) repo.upsertAttention('review_queue', site.id, runId, `${counts.review} item(s) need review for ${site.id}`);
+      if (pipe.budgetError?.scope === 'run') runBudget.stopped = true;
+      if (pipe.budgetError || exec.stopReason === 'budget') {
+        status = 'budget_exceeded';
+        error = pipe.budgetError?.message ?? 'page budget reached';
+        repo.upsertAttention('budget_exceeded', site.id, null, `${site.id}: ${error}`);
+      }
+      if (status === 'ok') {
+        repo.autoResolveAttention(site.id, ['drift_stopped', 'budget_exceeded', 'auth_failed', 'needs_manual_login', 'blocked']);
+        if (site.status !== 'ready') repo.setSiteStatus(site.id, 'ready');
+      }
+    } catch (e) {
+      error = (e as Error).message;
+      if (e instanceof BudgetExceededError) {
+        if (e.scope === 'run') runBudget.stopped = true;
+        status = signal.aborted ? 'aborted' : 'budget_exceeded';
+        if (status === 'budget_exceeded') repo.upsertAttention('budget_exceeded', site.id, null, `${site.id}: ${error}`);
+      } else if (e instanceof SiteBlockedError) {
+        status = site.auth === 'none' ? 'blocked' : 'needs_manual_login';
+        repo.setSiteStatus(site.id, status === 'blocked' ? 'blocked' : 'needs_manual_login');
+        repo.upsertAttention(status === 'blocked' ? 'blocked' : 'needs_manual_login', site.id, null, `${site.id}: ${error}`);
+        audit.record({ event: 'site_blocked', siteId: site.id, runId, details: { reason: e.reason, message: error } });
+      } else if (e instanceof CredentialMissingError || e instanceof AuthFailedError) {
+        status = 'auth_failed';
+        repo.setSiteStatus(site.id, 'auth_failed');
+        repo.upsertAttention('auth_failed', site.id, null, `${site.id}: ${error}`);
+      } else if (e instanceof DriftError) {
+        status = 'drift_stopped';
+        repo.upsertAttention('drift_stopped', site.id, null, `${site.id} ${e.driftClass} drift: ${error}. Trigger POST /api/v1/sites/${site.id}/discover for a new draft.`);
+      } else if (e instanceof AbortedError || signal.aborted) {
+        status = 'aborted';
+      } else {
+        status = 'error';
+        log.error({ err: error, stack: (e as Error).stack }, 'site failed');
+      }
+      if (e instanceof DriftError && e.driftClass !== 'selector') {
+        try { this.saveDriftFixture(site.id, runId, (await session?.snapshot())?.html); } catch { /* ignore */ }
+      }
+    } finally {
+      guard?.dispose();
+      await session?.close().catch(() => undefined);
+    }
+    return this.finishSite(site, runId, startedAt, status, counts, skillVersion, error);
+  }
+
+  private finishSite(site: Site, runId: string, startedAt: string, status: SiteRunStatus, counts: Counts,
+    skillVersion: number | null, error?: string): SiteSummary {
+    const t = this.d.repo.runTokenTotals(runId, site.id);
+    const cost = Math.round(t.cost * 1e6) / 1e6;
+    this.d.repo.upsertSiteRun({ runId, siteId: site.id, skillVersion, status, counts, tokens: t.tokens, costUsd: cost, error: error ?? null, startedAt, finishedAt: nowIso() });
+    this.d.logger.info({ runId, siteId: site.id, status, counts, tokens: t.tokens }, 'site finished');
+    return { site_id: site.id, status, skill_version: skillVersion, counts, tokens: t.tokens, cost_usd: cost, ...(error ? { error } : {}) };
+  }
+}
