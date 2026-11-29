@@ -4,7 +4,7 @@
   hint: "From cms.adb.org navigate to Consulting Opportunities; listing of consulting notices with country, expertise, deadline. Public listing only"
   auth: none
   attachments: false
-  enabled: true
+  enabled: false   # disabled 2026-11-29: discovery failed twice (robots.txt, no listing selectors)
 - id: unwomen_pi
   name: UN Women – Programme Implementation (current)
   entryUrl: https://www.unwomen.org/en/about-us/programme-implementation#current

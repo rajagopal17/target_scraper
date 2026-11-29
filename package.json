@@ -20,7 +20,8 @@
     "discover": "node dist/cli.js discover",
     "run": "node dist/cli.js run",
     "record": "node dist/cli.js record",
-    "export:csv": "node scripts/export-csv.mjs"
+    "export:csv": "node scripts/export-csv.mjs",
+    "scrape": "node scripts/scrape.mjs"
   },
   "dependencies": {
     "@fastify/swagger": "^9.5.0",
