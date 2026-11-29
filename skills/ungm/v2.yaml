@@ -1,0 +1,76 @@
+site_id: ungm
+version: 2
+tier: 3
+generated_by:
+  origin: discovery
+  model: gpt-5.4-mini
+  at: '2026-11-29T17:28:53.410Z'
+auth:
+  type: none
+navigation:
+  - action: goto
+    url: https://www.ungm.org/Public/Notice
+  - action: wait_for
+    selector: div#tblNotices div.tableBody div.tableRow.dataRow.notice-table
+    timeoutMs: 20000
+listing:
+  source: html
+  item_selector: div#tblNotices div.tableBody div.tableRow.dataRow.notice-table
+  sort: unknown
+  pagination:
+    type: none
+    max_pages: 10
+  fields:
+    project_name:
+      selector: div.tableCell.resultTitle span.ungm-title
+      attr: text
+    related_url:
+      selector: div.tableCell.resultTitle a
+      attr: href
+    location:
+      selector: div.tableCell:last-child span
+      attr: text
+      fallback: llm
+    sector:
+      selector: div.tableCell:nth-of-type(6) label
+      attr: text
+      fallback: llm
+    expertise:
+      fallback: llm
+    consultant_type:
+      fallback: llm
+    engagement_period_months:
+      fallback: llm
+    published_date:
+      selector: div.tableCell:nth-of-type(4) span
+      attr: text
+      parse: date
+      formats:
+        - dd-MMM-yyyy
+      fallback: llm
+    deadline:
+      selector: div.tableCell.resultInfo1.deadline span:first-of-type
+      attr: text
+      parse: date
+      formats:
+        - dd-MMM-yyyy HH:mm (ZZ)
+      fallback: llm
+detail:
+  open: when_needed
+  content_selector: div#noticeMain
+attachments:
+  enabled: false
+drift_signatures:
+  - type: selector_present
+    selector: div#tblNotices.table.clickable
+    where: listing
+  - type: min_items
+    value: 1
+    where: listing_first_page
+  - type: text_present
+    text: Procurement opportunities
+    where: listing
+notes: >-
+  Public UNGM notices listing. Title text is in span.ungm-title; the adjacent link in the title cell is only for the
+  detail URL (open icon), not the title text. Results appear to load on scroll / paged listing, but there is no stable
+  visible next-button in the provided markup, so pagination is set to none.

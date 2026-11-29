@@ -12,3 +12,9 @@
   auth: none
   attachments: true
   enabled: true
+- id: ungm
+  name: UNGM -Global Marketplace – Procurement market place
+  entryUrl: https://www.ungm.org/Public/Notice
+  hint: "Public notices table of UN procurement opportunities: each row has title, deadline, publication date, UN organization, notice type, reference and country; the title links to a /Public/Notice/<id> detail page with description and documents. Results load in pages / on scroll. The notice title text is in span.ungm-title inside div.tableCell.resultTitle; the <a> in that cell only wraps an 'open in new window' icon, so use it for the URL only, never for the title. The listing has no sector: never map sector (or any of the 12 fields) to the 'Type of opportunity' column (Request for proposal / Invitation to bid / RFQ etc.) - leave sector to the LLM from the notice description. Row cells in order: 1 options, 2 title (div.tableCell.resultTitle), 3 deadline, 4 published, 5 organization, 6 type of opportunity, 7 reference (an ID like RFP/2026/123 - NOT a location), 8 beneficiary country = location (the last cell, div.tableCell:last-child). Public listing only, no login"
+  attachments: false
+  enabled: true

@@ -47,6 +47,24 @@ describe('bot challenge detection (F7)', () => {
 
   it('ignores normal pages', () => expect(detectChallenge('<main>Consulting</main>', 'Consulting')).toBeNull());
 
+  it('detects a CAPTCHA wall that has a widget and little else', () => {
+    const wall = '<body><p>Please complete the check to continue.</p><div class="g-recaptcha" data-sitekey="k"></div></body>';
+    expect(detectChallenge(wall, 'Notice')).not.toBeNull();
+  });
+
+  it('ignores a CAPTCHA widget guarding one button on a content page (UNGM "Download all documents")', () => {
+    const body = '<p>RFQ/466/2026 Provision of internet services. Deadline on: 15-Dec-2026. Reference: RFQ/466.</p>'.repeat(20);
+    const html = `<body><main>${body}</main><form action="/Public/Notice/DownloadAllDocuments"><input type="submit" value="Download all documents">`
+      + `<div id="recaptcha" class="g-recaptcha" data-sitekey="k" data-size="invisible"></div></form>`
+      + `<iframe src="https://www.recaptcha.net/recaptcha/api2/anchor?size=invisible"></iframe></body>`;
+    expect(detectChallenge(html, 'RFQ/466/2026 PROVISION OF INTERNET SERVICES')).toBeNull();
+  });
+
+  it('still detects interstitial markers on a long page', () => {
+    const long = '<p>lorem ipsum dolor sit amet</p>'.repeat(100);
+    expect(detectChallenge(`${long}<form id="challenge-form"></form>`, '')).not.toBeNull();
+  });
+
   it('a challenge fixture raises SiteBlockedError (no bypass attempted)', async () => {
     const s = new FakeSiteSession('x', { 'https://x.org/': { html: '<div class="g-recaptcha"></div>', title: 'Security check' } });
     await expect(s.goto('https://x.org/', 'listing')).rejects.toBeInstanceOf(SiteBlockedError);

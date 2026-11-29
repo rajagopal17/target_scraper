@@ -1,0 +1,74 @@
+site_id: ungm
+version: 1
+tier: 3
+generated_by:
+  origin: discovery
+  model: gpt-5.4-mini
+  at: '2026-11-29T17:24:35.760Z'
+auth:
+  type: none
+navigation:
+  - action: goto
+    url: https://www.ungm.org/Public/Notice
+  - action: wait_for
+    selector: div#tblNotices div.tableBody div.tableRow.dataRow.notice-table
+    timeoutMs: 20000
+listing:
+  source: html
+  item_selector: div#tblNotices div.tableBody div.tableRow.dataRow.notice-table
+  sort: unknown
+  pagination:
+    type: none
+    max_pages: 10
+  fields:
+    project_name:
+      selector: div.tableCell.resultTitle a
+      attr: text
+    related_url:
+      selector: div.tableCell.resultTitle a
+      attr: href
+    location:
+      selector: div.tableCell:last-of-type span
+      attr: text
+      fallback: llm
+    sector:
+      fallback: llm
+    expertise:
+      fallback: llm
+    consultant_type:
+      fallback: llm
+    engagement_period_months:
+      fallback: llm
+    published_date:
+      selector: div.tableCell:nth-of-type(4) span
+      attr: text
+      parse: date
+      formats:
+        - dd-MMM-yyyy
+      fallback: llm
+    deadline:
+      selector: div.tableCell.resultInfo1.deadline span:first-of-type
+      attr: text
+      parse: date
+      formats:
+        - dd-MMM-yyyy HH:mm (z)
+      fallback: llm
+detail:
+  open: always
+  content_selector: div#tblNotices
+attachments:
+  enabled: false
+drift_signatures:
+  - type: selector_present
+    selector: div#noticeMain
+    where: listing
+  - type: min_items
+    value: 1
+    where: listing_first_page
+  - type: text_present
+    text: Procurement opportunities
+    where: listing
+notes: >-
+  Public notices listing on UNGM. Each row is a procurement opportunity card/row; title links to the detail page under
+  /Public/Notice/<id>. The listing appears to support scrolling/paging, but no explicit next button or URL parameter is
+  visible in the provided HTML, so pagination is set to none.
