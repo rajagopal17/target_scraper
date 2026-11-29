@@ -1,0 +1,2 @@
+# Skill files are sha256-verified at load time; keep their bytes identical on every checkout.
+skills/** text eol=lf
