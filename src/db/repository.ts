@@ -44,13 +44,13 @@ export interface ReviewRow {
 }
 
 interface SiteRow {
-  id: string; name: string; entry_url: string; hint: string | null; auth: string;
+  id: string; name: string; entry_url: string; hint: string | null; kind: string | null; auth: string;
   credential_ref: string | null; attachments: number; enabled: number; budget_overrides: string | null;
   status: string; created_at: string; updated_at: string;
 }
 
 const toSite = (r: SiteRow): Site => ({
-  id: r.id, name: r.name, entryUrl: r.entry_url, hint: r.hint ?? undefined,
+  id: r.id, name: r.name, entryUrl: r.entry_url, hint: r.hint ?? undefined, kind: (r.kind ?? 'skill') as Site['kind'],
   auth: r.auth as Site['auth'], credentialRef: r.credential_ref ?? undefined,
   attachments: !!r.attachments, enabled: !!r.enabled,
   budgetOverrides: r.budget_overrides ? JSON.parse(r.budget_overrides) : undefined,
@@ -65,9 +65,9 @@ export class Repository {
   // ---------- sites ----------
   seedSite(s: SiteInput): boolean {
     const r = this.db.prepare(`INSERT OR IGNORE INTO sites
-      (id,name,entry_url,hint,auth,credential_ref,attachments,enabled,budget_overrides,status,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?, 'new', ?, ?)`).run(
-      s.id, s.name, s.entryUrl, s.hint ?? null, s.auth, s.credentialRef ?? null, s.attachments ? 1 : 0,
+      (id,name,entry_url,hint,kind,auth,credential_ref,attachments,enabled,budget_overrides,status,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?, 'new', ?, ?)`).run(
+      s.id, s.name, s.entryUrl, s.hint ?? null, s.kind ?? 'skill', s.auth, s.credentialRef ?? null, s.attachments ? 1 : 0,
       s.enabled ? 1 : 0, s.budgetOverrides ? JSON.stringify(s.budgetOverrides) : null, nowIso(), nowIso(),
     );
     return r.changes > 0;
@@ -83,9 +83,9 @@ export class Repository {
     const cur = this.getSite(id);
     if (!cur) throw new NotFoundError(`site ${id}`);
     const next = { ...cur, ...patch, id };
-    this.db.prepare(`UPDATE sites SET name=?, entry_url=?, hint=?, auth=?, credential_ref=?, attachments=?,
+    this.db.prepare(`UPDATE sites SET name=?, entry_url=?, hint=?, kind=?, auth=?, credential_ref=?, attachments=?,
       enabled=?, budget_overrides=?, updated_at=? WHERE id=?`).run(
-      next.name, next.entryUrl, next.hint ?? null, next.auth, next.credentialRef ?? null,
+      next.name, next.entryUrl, next.hint ?? null, next.kind ?? 'skill', next.auth, next.credentialRef ?? null,
       next.attachments ? 1 : 0, next.enabled ? 1 : 0,
       next.budgetOverrides ? JSON.stringify(next.budgetOverrides) : null, nowIso(), id,
     );

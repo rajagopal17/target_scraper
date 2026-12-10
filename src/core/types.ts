@@ -59,7 +59,7 @@ export type RunStatus = 'running' | 'completed' | 'completed_with_errors' | 'fai
 
 export type AttentionKind =
   | 'skill_awaiting_approval' | 'drift_stopped' | 'auth_failed' | 'needs_manual_login'
-  | 'budget_exceeded' | 'review_queue' | 'unapproved_recipe_used' | 'skill_integrity' | 'blocked';
+  | 'budget_exceeded' | 'review_queue' | 'unapproved_recipe_used' | 'skill_integrity' | 'blocked' | 'feed_error';
 
 export type ReviewReason = 'missing_mandatory' | 'schema_invalid' | 'low_confidence' | 'parse_error';
 

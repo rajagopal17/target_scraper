@@ -58,6 +58,8 @@ The context file is read at runtime, so it can change without code changes. Its 
 | D10a | Politeness | 2–3 s between requests per site, one tab, honest UA, respect robots.txt for public pages | Compliance; avoid blocks |
 | D11 | Phase 1 sites | ADB CMS Consulting Opportunities; UN Women. **DevelopmentAid parked** pending ToS confirmation | Legal/ToS risk on paid aggregator |
 | D12 | ADB | **Public-only** (`auth: none`) | No stored ADB credentials |
+| D14 | CSV feeds | Sites with `kind: csv_feed` skip discovery/skill files/self-heal/LLM and run a deterministic importer (`src/feeds/`). **grants.gov**: open Search Grants → click "Export results as .csv" → keep file as `data/grants_gov/grants-search-YYYYMMDDHHMM.csv` (run time, Asia/Kolkata) → filter **NGO-eligible** `applicant_types` (nonprofits with/without 501c3, unrestricted) → keyword prefilter on title + categories → expiry on `close_date`, else `forecasted_close_date` (stale forecasts dropped; no date → keep, per D4b) → mandatory check → per-site dedup upsert (D4a). Same-day file already present → site `skipped`, browser never opened. Files older than **10 days** pruned each run; dry run keeps no file. Breakage: button/download missing or a mapped column gone → `drift_stopped`; 0 rows or >20 MB → `error` + `feed_error` attention | One cheap, stable daily export beats page-walking 1,300 items; no tokens |
+| D14a | robots.txt exception | simpler.grants.gov `robots.txt` disallows `/api/`; the export button calls it behind the scenes. **Accepted exception** (2026-12-10): one human-equivalent click per day, page navigations still robots-checked. Fallback if the button changes: official Simpler.Grants.gov API with a key via `credential_ref` | User-requested flow; minimal load; decision audited here |
 | D13 | Testing | Approval = dry-run sample + counts + fill rates + eyeball-confirmed known items. Regression = offline fixture replay (HAR/HTML) + recorded LLM responses | Zero-token CI |
 
 ## 4. Architecture
@@ -156,6 +158,20 @@ Full DDL in `SPEC.md` §F4.
 | ADB CMS – Consulting Opportunities | 3–4 | none (public-only) | Consulting by nature, so few exclusions. Login-only fields stay null. |
 | UN Women – Programme Implementation (current) | 3 | none | Low volume; details mostly in PDFs, so **attachments enabled**. |
 | DevelopmentAid | 2 or 4 | membership | **Parked**; bot protection observed; ToS check required. |
+
+### 9.1 grants.gov field mapping (D14)
+
+| Field | CSV source |
+|---|---|
+| `project_name` | `opportunity_title` |
+| `related_url` | `url` (`simpler.grants.gov/opportunity/<uuid>`) |
+| `published_date` | `post_date`, else `forecasted_post_date` |
+| `deadline` | `close_date`, else `forecasted_close_date` |
+| `location` | constant `United States` |
+| `sector` | `funding_categories` as readable labels, `; `-joined |
+| `expertise` | titles from `opportunity_assistance_listings`, `; `-joined |
+| `consultant_type` | constant `ngo` (guaranteed by the eligibility filter) |
+| `engagement_period_months` | null |
 
 ## 10. Out of scope (Phase 1)
 

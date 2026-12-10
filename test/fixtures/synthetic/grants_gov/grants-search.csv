@@ -1,0 +1,8 @@
+opportunity_id,opportunity_number,opportunity_title,opportunity_status,post_date,close_date,forecasted_post_date,forecasted_close_date,funding_categories,opportunity_assistance_listings,applicant_types,url,summary_description
+a1,N-1,Community Health Worker Training Program,posted,2026-11-01,2026-12-20,,,health;education,93.001|Community Health Training;93.002|Workforce Support,nonprofits_non_higher_education_with_501c3;state_governments;,https://simpler.grants.gov/opportunity/a1,"Multi-line summary, with ""quotes""
+and a second line"
+a2,N-2,Youth Legal Aid Services Forecast,forecasted,,,2026-10-01,2026-11-15,law_justice_and_legal_services,16.1|Legal Aid,unrestricted,https://simpler.grants.gov/opportunity/a2,stale forecast
+a3,N-3,State Highway Planning Grant,posted,2026-11-02,2026-12-30,,,transportation,20.1|Highways,state_governments;county_governments,https://simpler.grants.gov/opportunity/a3,government only
+a4,N-4,Construction of Rural Clinics,posted,2026-11-03,2026-12-31,,,health,93.3|Clinics,nonprofits_non_higher_education_without_501c3,https://simpler.grants.gov/opportunity/a4,prefilter hit
+a5,N-5,Food Security Research Forecast,forecasted,,,,,food_and_nutrition,10.5|Food Research,unrestricted,https://simpler.grants.gov/opportunity/a5,no dates
+a6,N-6,Arts Education Partnerships,forecasted,,,2026-12-15,2027-02-01,arts,45.1|Arts Ed,nonprofits_non_higher_education_with_501c3,https://simpler.grants.gov/opportunity/a6,future forecast

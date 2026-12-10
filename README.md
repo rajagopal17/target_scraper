@@ -33,6 +33,14 @@ docker compose --profile test run --rm test
 CLI inside the container: `docker compose exec scraper node dist/cli.js discover --site adb_cms`
 (`run [--site id] [--dry-run]`, `record --site id`, `migrate`).
 
+## CSV feed sites (`kind: csv_feed`, e.g. `grants_gov`)
+
+No discovery or approval: the deterministic importer in `src/feeds/` runs as part of every normal run
+(`npm run scrape`, cron or `POST /runs`). grants.gov downloads the Search Grants CSV export into
+`data/grants_gov/` (kept 10 days) and imports NGO-eligible, non-expired rows with dedup. A second run on
+the same day logs `grants.gov CSV for <date> already exists (...); skipping` and does nothing else.
+Try it without saving: `npm run scrape -- --dry-run --site grants_gov`. Design: `DESIGN.md` D14.
+
 ## Layout
 
 | Path | What |

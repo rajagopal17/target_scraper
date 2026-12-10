@@ -26,7 +26,7 @@ const rec = (over: Partial<ProjectRecord> = {}): ProjectRecord => {
 describe('repository (F4)', () => {
   it('migrations are idempotent', () => {
     const db = openDb(':memory:');
-    expect(runMigrations(db)).toEqual(['001_init.sql']);
+    expect(runMigrations(db)).toEqual(['001_init.sql', '002_site_kind.sql']);
     expect(runMigrations(db)).toEqual([]);
   });
 

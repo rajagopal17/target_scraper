@@ -35,6 +35,7 @@ export class RecordingSession implements SiteSession {
   fetchJson(u: string, i?: Parameters<SiteSession['fetchJson']>[1]) { return this.inner.fetchJson(u, i); }
   fetchText(u: string) { return this.inner.fetchText(u); }
   download(u: string, m: number) { return this.inner.download(u, m); }
+  clickDownload(s: string, m: number, t?: number) { return this.inner.clickDownload(s, m, t); }
   captureNetwork() { return this.inner.captureNetwork(); }
   storageState() { return this.inner.storageState(); }
   close() { return this.inner.close(); }

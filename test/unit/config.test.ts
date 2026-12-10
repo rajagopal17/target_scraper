@@ -14,7 +14,7 @@ describe('config loader (F1)', () => {
     expect(c.api.port).toBe(8085);
     expect(c.timezone).toBe('Asia/Kolkata');
     const sites = loadSites('config/sites.yaml');
-    expect(sites.map((s) => s.id)).toEqual(['adb_cms', 'unwomen_pi', 'ungm']);
+    expect(sites.map((s) => s.id)).toEqual(['adb_cms', 'unwomen_pi', 'ungm', 'grants_gov']);
   });
 
   it('gives a readable error for invalid YAML', () => {

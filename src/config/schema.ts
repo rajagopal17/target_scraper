@@ -79,6 +79,8 @@ export const SiteInputSchema = z.object({
   name: z.string().min(1),
   entryUrl: z.string().url(),
   hint: z.string().optional(),
+  /** skill: skill-file driven scraping (discovery → approved recipe). csv_feed: deterministic CSV export importer (src/feeds). */
+  kind: z.enum(['skill', 'csv_feed']).optional(), // absent = 'skill'
   auth: z.enum(['none', 'form', 'optional']).default('none'),
   credentialRef: z.string().regex(/^[A-Z0-9_]+$/, 'credentialRef must be UPPER_SNAKE').optional(),
   attachments: z.boolean().default(false),

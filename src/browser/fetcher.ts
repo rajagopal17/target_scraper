@@ -5,10 +5,10 @@ import { NavigationError, RobotsDisallowedError, SiteBlockedError, BudgetExceede
 import type { Logger } from '../log/logger.js';
 import type { StorageState } from '../security/session-store.js';
 import { detectChallenge } from './challenge.js';
-import { downloadCapped } from './download.js';
+import { downloadCapped, DownloadTooLargeError } from './download.js';
 import { Politeness } from './politeness.js';
 import { Robots } from './robots.js';
-import type { Fetcher, NetworkLog, OpenOptions, PageKind, PageSnapshot, SiteSession } from './types.js';
+import type { DownloadedFile, Fetcher, NetworkLog, OpenOptions, PageKind, PageSnapshot, SiteSession } from './types.js';
 
 export interface FetcherOptions {
   userAgent: string;
@@ -39,7 +39,7 @@ export class PlaywrightFetcher implements Fetcher {
     const context = await browser.newContext({
       userAgent: this.o.userAgent,
       storageState: (opts.storageState ?? undefined) as never,
-      acceptDownloads: false,
+      acceptDownloads: !!opts.acceptDownloads,
     });
     const page = await context.newPage();
     page.setDefaultTimeout(this.o.navTimeoutMs ?? 30_000);
@@ -258,6 +258,27 @@ class PlaywrightSiteSession implements SiteSession {
     const headers: Record<string, string> = { 'user-agent': this.fetcher.options.userAgent };
     if (cookies.length) headers.cookie = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
     return downloadCapped(url, maxBytes, { headers, signal: this.signal });
+  }
+
+  async clickDownload(selector: string, maxBytes: number, timeoutMs = 60_000): Promise<DownloadedFile> {
+    await this.politeness.wait(this.page.url(), this.signal);
+    const [dl] = await Promise.all([
+      this.page.waitForEvent('download', { timeout: timeoutMs }),
+      this.page.locator(selector).first().click({ timeout: timeoutMs }),
+    ]);
+    try {
+      const stream = await dl.createReadStream();
+      const chunks: Buffer[] = [];
+      let total = 0;
+      for await (const chunk of stream) {
+        total += (chunk as Buffer).length;
+        if (total > maxBytes) { stream.destroy(); throw new DownloadTooLargeError(maxBytes); }
+        chunks.push(chunk as Buffer);
+      }
+      return { filename: dl.suggestedFilename(), data: Buffer.concat(chunks) };
+    } finally {
+      await dl.delete().catch(() => undefined);
+    }
   }
 
   captureNetwork(): NetworkLog {

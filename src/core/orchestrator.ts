@@ -11,6 +11,7 @@ import { todayInZone } from '../extract/normalize.js';
 import type { LlmProvider } from '../llm/types.js';
 import type { AuditLogger } from '../log/audit.js';
 import type { Logger } from '../log/logger.js';
+import { runGrantsGovFeed } from '../feeds/grants-gov.js';
 import { enrichFromPdf } from '../pdf/enrich.js';
 import type { CredentialProvider, SecretRegistry } from '../security/credentials.js';
 import type { SessionStore } from '../security/session-store.js';
@@ -47,6 +48,8 @@ export interface OrchestratorDeps {
   loadContext: (config: ScraperConfig) => ExtractionContext;
   fetcherFactory: (config: ScraperConfig) => Fetcher;
   fixturesRoot: string;
+  /** Root for downloaded feed files (csv_feed sites keep theirs in <dataDir>/<site_id>/). */
+  dataDir: string;
   today?: () => string;
 }
 
@@ -189,6 +192,21 @@ export class Orchestrator {
     let session: SiteSession | null = null;
     const log = logger.child({ runId, siteId: site.id });
     try {
+      if (site.kind === 'csv_feed') {
+        // deterministic CSV import: no discovery, skill file, self-heal or LLM (DESIGN.md D14)
+        const eff = effectiveBudget(config.budgets.perSiteDefault, caps, site.budgetOverrides, undefined);
+        guard = new BudgetGuard(eff.budget, runBudget, Date.now, signal);
+        const g = guard;
+        const res = await runGrantsGovFeed({ repo, config, logger: log }, {
+          site, runId, today, dryRun: !!opts.dryRun, dataDir: this.d.dataDir,
+          openSession: async () => (session = await fetcher.open(site.id, { budget: g, respectRobots: true, acceptDownloads: true, signal: g.signal })),
+        });
+        counts = res.counts;
+        if (res.status === 'skipped') return this.finishSite(site, runId, startedAt, 'skipped', counts, null, res.message);
+        repo.autoResolveAttention(site.id, ['drift_stopped', 'feed_error', 'blocked']);
+        if (site.status !== 'ready') repo.setSiteStatus(site.id, 'ready');
+        return this.finishSite(site, runId, startedAt, status, counts, null);
+      }
       const approved = opts.mode === 'discover' ? null : store.latestApproved(site.id);
       const eff = effectiveBudget(config.budgets.perSiteDefault, caps, site.budgetOverrides, approved?.skill.budget);
       for (const w of eff.warnings) log.warn(w);
@@ -284,12 +302,15 @@ export class Orchestrator {
         repo.upsertAttention('auth_failed', site.id, null, `${site.id}: ${error}`);
       } else if (e instanceof DriftError) {
         status = 'drift_stopped';
-        repo.upsertAttention('drift_stopped', site.id, null, `${site.id} ${e.driftClass} drift: ${error}. Trigger POST /api/v1/sites/${site.id}/discover for a new draft.`);
+        repo.upsertAttention('drift_stopped', site.id, null, site.kind === 'csv_feed'
+          ? `${site.id}: ${error}. Update src/feeds/grants-gov.ts to match the site.`
+          : `${site.id} ${e.driftClass} drift: ${error}. Trigger POST /api/v1/sites/${site.id}/discover for a new draft.`);
       } else if (e instanceof AbortedError || signal.aborted) {
         status = 'aborted';
       } else {
         status = 'error';
         log.error({ err: error, stack: (e as Error).stack }, 'site failed');
+        if (site.kind === 'csv_feed') repo.upsertAttention('feed_error', site.id, null, `${site.id}: ${error}`);
       }
       if (e instanceof DriftError && e.driftClass !== 'selector') {
         try { this.saveDriftFixture(site.id, runId, (await session?.snapshot())?.html); } catch { /* ignore */ }

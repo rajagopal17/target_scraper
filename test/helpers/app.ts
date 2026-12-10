@@ -73,6 +73,7 @@ export function makeTestApp(o: TestAppOptions = {}): TestApp {
     fetcherFactory: () => fetcher,
     skillsDir: path.join(tmp, 'skills'),
     fixturesRoot: path.join(tmp, 'fixtures'),
+    dataDir: path.join(tmp, 'data'),
     contextLoader: () => loadContext('extractor_context.md'),
     today: () => TODAY,
     sites: o.sites ?? [ADB_SITE, UNW_SITE],

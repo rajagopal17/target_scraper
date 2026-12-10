@@ -50,6 +50,8 @@ export interface AppOverrides {
   sessionStore?: SessionStore;
   skillsDir?: string;
   fixturesRoot?: string;
+  /** Root for downloaded feed files (default: the db's folder, i.e. data/). */
+  dataDir?: string;
   contextLoader?: (config: ScraperConfig) => ExtractionContext;
   configLoader?: () => ScraperConfig;
   today?: () => string;
@@ -90,6 +92,7 @@ export function createApp(o: AppOverrides = {}): App {
     loadContext: contextLoader,
     fetcherFactory,
     fixturesRoot: o.fixturesRoot ?? resolvePath(process.env.FIXTURES_DIR ?? 'test/fixtures'),
+    dataDir: o.dataDir ?? path.dirname(resolvePath(config.db.path)),
     today: o.today,
   });
   const apiKey = o.apiKey ?? process.env[config.api.apiKeyEnv] ?? '';

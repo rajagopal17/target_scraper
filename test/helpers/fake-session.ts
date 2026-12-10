@@ -1,13 +1,18 @@
 import type { BudgetGuard } from '../../src/core/budget.js';
 import { NavigationError, SiteBlockedError } from '../../src/core/errors.js';
-import type { Fetcher, NetworkLog, OpenOptions, PageKind, PageSnapshot, SiteSession } from '../../src/browser/types.js';
+import type { DownloadedFile, Fetcher, NetworkLog, OpenOptions, PageKind, PageSnapshot, SiteSession } from '../../src/browser/types.js';
 import { detectChallenge } from '../../src/browser/challenge.js';
+import { DownloadTooLargeError } from '../../src/browser/download.js';
 import { parseHtml, safeQuery } from '../../src/extract/dom.js';
 import { absolutize } from '../../src/extract/url.js';
 
 export type FakePage =
   | string
-  | { html?: string; status?: number; json?: unknown; text?: string; binary?: Buffer; contentType?: string; title?: string; afterFill?: string };
+  | {
+    html?: string; status?: number; json?: unknown; text?: string; binary?: Buffer; contentType?: string; title?: string; afterFill?: string;
+    /** File returned by clickDownload() when the clicked element exists on this page. */
+    download?: { filename: string; data: Buffer };
+  };
 
 /** In-memory SiteSession over a url → page map. Mimics budget consumption and challenge detection of the real fetcher. */
 export class FakeSiteSession implements SiteSession {
@@ -115,6 +120,16 @@ export class FakeSiteSession implements SiteSession {
     if (!p || typeof p === 'string' || !p.binary) throw new NavigationError(`fake: no binary for ${url}`, 404);
     if (p.binary.length > maxBytes) throw new Error(`download exceeds ${maxBytes} bytes`);
     return p.binary;
+  }
+
+  async clickDownload(selector: string, maxBytes: number): Promise<DownloadedFile> {
+    this.log.push({ op: 'clickDownload', selector });
+    if (!this.find(selector)) throw new NavigationError(`fake: selector not found ${selector}`);
+    const cur = this.current && this.lookup(this.current.url);
+    const dl = cur && typeof cur !== 'string' ? cur.download : undefined;
+    if (!dl) throw new NavigationError('fake: click did not start a download');
+    if (dl.data.length > maxBytes) throw new DownloadTooLargeError(maxBytes);
+    return dl;
   }
 
   captureNetwork(): NetworkLog {

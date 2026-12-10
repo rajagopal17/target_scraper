@@ -14,6 +14,8 @@ export interface NetworkLog { entries: NetworkEntry[]; }
 
 export type PageKind = 'listing' | 'detail';
 
+export interface DownloadedFile { filename: string; data: Buffer; }
+
 /** One tab per site. Implemented by Playwright (prod) and FakeSiteSession (tests). */
 export interface SiteSession {
   readonly siteId: string;
@@ -28,6 +30,8 @@ export interface SiteSession {
   fetchJson(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<unknown>;
   fetchText(url: string): Promise<{ status: number; text: string; contentType: string }>;
   download(url: string, maxBytes: number): Promise<Buffer>;
+  /** Click an element that triggers a browser download; returns the file in memory (needs OpenOptions.acceptDownloads). */
+  clickDownload(selector: string, maxBytes: number, timeoutMs?: number): Promise<DownloadedFile>;
   captureNetwork(): NetworkLog;
   storageState(): Promise<StorageState>;
   close(): Promise<void>;
@@ -37,6 +41,8 @@ export interface OpenOptions {
   storageState?: StorageState | null;
   budget?: import('../core/budget.js').BudgetGuard;
   respectRobots?: boolean;
+  /** Allow click-triggered downloads (csv_feed sites only). */
+  acceptDownloads?: boolean;
   signal?: AbortSignal;
 }
 
