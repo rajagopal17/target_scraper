@@ -69,6 +69,8 @@ export const ScraperConfigSchema = z.object({
     namePattern: z.string(),
   }),
   userAgent: z.string().min(1),
+  /** A site that finished OK less than this many hours ago is skipped (token guard); `force` overrides. 0 = off. */
+  cooldownHours: z.number().nonnegative().default(10),
 });
 export type ScraperConfig = z.infer<typeof ScraperConfigSchema>;
 

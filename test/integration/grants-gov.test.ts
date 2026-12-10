@@ -21,7 +21,7 @@ describe('grants.gov CSV parsing and mapping', () => {
     const { header, rows } = parseCsv(CSV.toString('utf8'));
     expect(header).toContain('applicant_types');
     expect(rows).toHaveLength(6);
-    expect(rows[0].summary_description).toBe('Multi-line summary, with "quotes"\nand a second line');
+    expect(rows[0].summary_description.replace(/\r\n/g, '\n')).toBe('Multi-line summary, with "quotes"\nand a second line'); // fixture may be CRLF on Windows checkouts
   });
 
   it('maps a row to the agreed fields', () => {

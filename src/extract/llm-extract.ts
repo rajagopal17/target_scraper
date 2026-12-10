@@ -36,7 +36,7 @@ const COLUMN_DEFS = `Columns to extract (use null when the information is absent
 
 const RULES = `Rules:
 1. Decide include=true/false for each item against the extraction context.
-2. include=false for construction or civil works of any kind, heavy machinery, equipment supply/installation, goods-only procurement and other capital-intensive work.
+2. include=false ONLY for capital-intensive work: construction, renovation or civil works of any kind, heavy machinery, and equipment supply or installation. Everything else that is not capital-intensive is included (e.g. services, studies, software/subscriptions, logistics); a study or supervision that merely mentions buildings or infrastructure is still included unless the work itself is building or installing.
 3. include=true for consulting, research, evaluation, assessment, training, technical assistance, capacity building, monitoring, and grants/calls for proposals for programme implementation.
 4. known_fields came from deterministic page parsing and are authoritative unless clearly wrong.
 5. Interpret dates relative to the page's locale; output ISO dates (YYYY-MM-DD). Do not guess years that are not stated or implied.

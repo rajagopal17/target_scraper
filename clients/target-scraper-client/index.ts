@@ -54,7 +54,7 @@ export class TargetScraperClient {
   }
 
   health() { return this.req<{ status: string; db: string; browser: string; version: string }>('GET', '/health'); }
-  runNow(opts: { siteIds?: string[]; dryRun?: boolean } = {}) { return this.req<{ runId: string }>('POST', '/runs', opts); }
+  runNow(opts: { siteIds?: string[]; dryRun?: boolean; force?: boolean } = {}) { return this.req<{ runId: string }>('POST', '/runs', opts); }
   getRun(id: string) { return this.req<Record<string, unknown>>('GET', `/runs/${encodeURIComponent(id)}`); }
   listProjects(f: ProjectFilter = {}) { return this.req<{ items: Project12[]; total: number }>('GET', `/projects${this.qs(f)}`); }
   exportCsv(f: ProjectFilter = {}) { return this.req<string>('GET', `/projects/export${this.qs({ ...f, format: 'csv' })}`, undefined, true); }

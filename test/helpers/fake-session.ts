@@ -12,6 +12,8 @@ export type FakePage =
     html?: string; status?: number; json?: unknown; text?: string; binary?: Buffer; contentType?: string; title?: string; afterFill?: string;
     /** File returned by clickDownload() when the clicked element exists on this page. */
     download?: { filename: string; data: Buffer };
+    /** URL whose page replaces this one after scroll() (infinite-scroll listings). */
+    afterScroll?: string;
   };
 
 /** In-memory SiteSession over a url → page map. Mimics budget consumption and challenge detection of the real fetcher. */
@@ -78,6 +80,14 @@ export class FakeSiteSession implements SiteSession {
     if (href) return this.load(href);
     const cur = this.current && this.lookup(this.current.url);
     if (cur && typeof cur !== 'string' && cur.afterFill) return this.load(cur.afterFill);
+    return this.current!;
+  }
+
+  async scroll(selector: string): Promise<PageSnapshot> {
+    this.budget?.consume('listingPage');
+    this.log.push({ op: 'scroll', selector });
+    const cur = this.current && this.lookup(this.current.url);
+    if (cur && typeof cur !== 'string' && cur.afterScroll) return this.load(cur.afterScroll);
     return this.current!;
   }
 

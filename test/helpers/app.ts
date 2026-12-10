@@ -20,6 +20,7 @@ export const fixture = (rel: string) => readFileSync(path.join(FIX, rel), 'utf8'
 export function testConfig(patch: (c: ScraperConfig) => void = () => undefined): ScraperConfig {
   const c = loadConfig('config/scraper.config.yaml');
   c.budgets.perSiteDefault.requestDelayMs = [0, 0];
+  c.cooldownHours = 0; // tests run sites back to back; cooldown tests turn it on explicitly
   patch(c);
   return c;
 }

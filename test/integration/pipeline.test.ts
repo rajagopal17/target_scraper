@@ -119,6 +119,25 @@ describe('skill executor (F10) on synthetic ADB fixtures', () => {
     expect(r.stopReason).toBe('known_page');
   });
 
+  it('scroll pagination: re-reads the growing list until a scroll adds nothing new', async () => {
+    const app = makeTestApp();
+    const rows = (n: number) => Array.from({ length: n }, (_, i) =>
+      `<tr><td>${i}</td><td><a href="/notice/${900 + i}">Scroll consulting item ${i}</a></td><td>India</td><td>firm</td><td>15 Jan 2027</td></tr>`).join('');
+    const page = (n: number) => `<html><body><h1>Consulting</h1><table class="results"><tbody>${rows(n)}</tbody></table></body></html>`;
+    const base = 'https://cms.adb.org/consulting?page=1';
+    const pages = {
+      [base]: { html: page(2), afterScroll: `${base}&s=1` },
+      [`${base}&s=1`]: { html: page(4), afterScroll: `${base}&s=2` },
+      [`${base}&s=2`]: { html: page(4) },                                   // nothing new → stop
+    };
+    const scrollSkill = { ...skill, listing: { ...skill.listing, sort: 'unknown' as const, pagination: { type: 'scroll' as const, max_pages: 10 } }, detail: { ...skill.detail, open: 'never' as const } };
+    const s = new FakeSiteSession('adb_cms', pages);
+    const r = await executeSkill(scrollSkill, s, { site, repo: app.repo, runId: 'r', today: TODAY, logger: silentLogger() });
+    expect(r.candidates.map((c) => c.fields.project_name)).toEqual([0, 1, 2, 3].map((i) => `Scroll consulting item ${i}`));
+    expect(s.log.filter((l) => l.op === 'scroll')).toHaveLength(2);
+    expect(r.pagesVisited).toBe(3);
+  });
+
   it('a broken selector produces a drift signal, not a crash', async () => {
     const app = makeTestApp();
     const pages = adbPages();

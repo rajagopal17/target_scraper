@@ -215,6 +215,21 @@ class PlaywrightSiteSession implements SiteSession {
     return snap;
   }
 
+  async scroll(itemSelector: string, opts: { timeoutMs?: number } = {}): Promise<PageSnapshot> {
+    this.budget?.consume('listingPage');
+    await this.politeness.wait(this.page.url(), this.signal);
+    const items = this.page.locator(itemSelector);
+    const before = await items.count();
+    await items.last().scrollIntoViewIfNeeded().catch(() => undefined);
+    await this.page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    // the next batch arrives by XHR after the scroll event: wait for the list to grow, not for network idle
+    await this.page.waitForFunction(([sel, n]) => document.querySelectorAll(sel as string).length > (n as number),
+      [itemSelector, before] as const, { timeout: opts.timeoutMs ?? 15_000 }).catch(() => undefined);
+    const snap = await this.snapshot();
+    this.assertNotChallenged(snap);
+    return snap;
+  }
+
   async fill(selector: string, value: string, opts: { timeoutMs?: number } = {}): Promise<void> {
     await this.page.locator(selector).first().fill(value, { timeout: opts.timeoutMs ?? 15_000 });
   }

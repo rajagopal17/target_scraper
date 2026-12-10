@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { DateTime } from 'luxon';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ExtractionContext } from '../config/context.js';
@@ -7,7 +8,7 @@ import type { ScraperConfig, Site } from '../config/schema.js';
 import type { Fetcher, SiteSession } from '../browser/types.js';
 import type { Repository } from '../db/repository.js';
 import { processCandidates, type Enricher } from '../extract/pipeline.js';
-import { todayInZone } from '../extract/normalize.js';
+import { todayInZone, ZONE } from '../extract/normalize.js';
 import type { LlmProvider } from '../llm/types.js';
 import type { AuditLogger } from '../log/audit.js';
 import type { Logger } from '../log/logger.js';
@@ -33,6 +34,8 @@ export interface RunOptions {
   dryRun?: boolean;
   trigger: 'cron' | 'api' | 'cli';
   mode?: 'normal' | 'discover';
+  /** Ignore the per-site cooldown (config.cooldownHours). */
+  force?: boolean;
 }
 
 export interface OrchestratorDeps {
@@ -142,6 +145,8 @@ export class Orchestrator {
         if (signal.aborted) { aborted = true; skip('aborted', 'run aborted'); continue; }
         if (runBudget.exhausted()) { skip('skipped', 'run budget exhausted'); continue; }
         if (!explicit && SKIP_STATUSES.has(site.status)) { skip('skipped', `site status ${site.status}`); continue; }
+        const cooling = opts.dryRun || opts.force ? null : this.cooldown(site.id, config);
+        if (cooling) { this.d.logger.info({ runId, siteId: site.id }, cooling); skip('skipped', cooling); continue; }
         const r = await this.runSite(site, runId, opts, config, context, fetcher, runBudget, signal, startedAt);
         summary.push(r);
         if (r.status === 'aborted') aborted = true;
@@ -160,6 +165,21 @@ export class Orchestrator {
     this.d.repo.finishRun(runId, status, { sites: summary, totals, expired_marked: expiredMarked });
     this.d.audit.record({ event: 'run_finished', runId, details: { status, totals } });
     this.d.logger.info({ runId, status, totals }, 'run finished');
+  }
+
+  /** Skip message when the site finished OK less than config.cooldownHours ago (times shown in config.timezone), else null. */
+  private cooldown(siteId: string, config: ScraperConfig): string | null {
+    if (!config.cooldownHours) return null;
+    const last = this.d.repo.lastOkSiteRun(siteId);
+    if (!last) return null;
+    const lastAt = DateTime.fromISO(last).setZone(config.timezone);
+    const nextAt = lastAt.plus({ hours: config.cooldownHours });
+    const now = DateTime.now().setZone(config.timezone);
+    if (now >= nextAt) return null;
+    const label = config.timezone === 'Asia/Kolkata' ? 'IST' : config.timezone;
+    const fmt = (d: DateTime) => `${d.toFormat('yyyy-MM-dd HH:mm')} ${label}`;
+    const ago = now.diff(lastAt, 'hours').hours.toFixed(1);
+    return `last successful run ${fmt(lastAt)} (${ago}h ago); cooldown ${config.cooldownHours}h, next allowed after ${fmt(nextAt)}; skipping (use --force to override)`;
   }
 
   private enricher(site: Site, skill: SkillFile | undefined, session: SiteSession, guard: BudgetGuard, config: ScraperConfig, runId: string): Enricher | undefined {
@@ -327,7 +347,7 @@ export class Orchestrator {
     const t = this.d.repo.runTokenTotals(runId, site.id);
     const cost = Math.round(t.cost * 1e6) / 1e6;
     this.d.repo.upsertSiteRun({ runId, siteId: site.id, skillVersion, status, counts, tokens: t.tokens, costUsd: cost, error: error ?? null, startedAt, finishedAt: nowIso() });
-    this.d.logger.info({ runId, siteId: site.id, status, counts, tokens: t.tokens }, 'site finished');
+    this.d.logger.info({ runId, siteId: site.id, status, counts, tokens: t.tokens, finished_ist: DateTime.now().setZone(ZONE).toFormat('yyyy-MM-dd HH:mm:ss') }, 'site finished');
     return { site_id: site.id, status, skill_version: skillVersion, counts, tokens: t.tokens, cost_usd: cost, ...(error ? { error } : {}) };
   }
 }

@@ -12,7 +12,7 @@ export const ListingProposal = z.object({
   item_selector: z.string(),
   sort: z.enum(['newest_first', 'deadline_asc', 'unknown']),
   pagination: z.object({
-    type: z.enum(['next_button', 'url_param', 'load_more', 'none']),
+    type: z.enum(['next_button', 'url_param', 'load_more', 'scroll', 'none']),
     selector: z.string().nullable(),
     url_param_name: z.string().nullable(),
     url_param_start: z.number().nullable(),
@@ -42,7 +42,7 @@ export const LISTING_PROPOSAL_RULES = `Propose CSS selectors (standard CSS only,
 - related_url must point to the opportunity's own page or document (attr "href").
 - formats: luxon date formats for date fields as they appear (e.g. "dd MMM yyyy"), or null.
 - sort: newest_first / deadline_asc only if the listing is clearly ordered; otherwise unknown.
-- pagination: next_button (selector of the "next" link/button), url_param (query param name + start), load_more (button selector), or none.
+- pagination: next_button (selector of the "next" link/button), url_param (query param name + start), load_more (button selector), scroll (more results load when scrolling to the bottom, no button), or none.
 - landmark_selector: a stable element that identifies this listing page (e.g. the results table or container).
 - landmark_text: a short stable heading text on the listing page, or null.`;
 

@@ -49,7 +49,7 @@ const SitePatch = z.object({
 
 const Approve = z.object({ approvedBy: z.string().min(1), notes: z.string().optional() });
 const Reject = z.object({ by: z.string().min(1), notes: z.string().min(1) });
-const RunBody = z.object({ siteIds: z.array(z.string()).optional(), dryRun: z.boolean().optional() });
+const RunBody = z.object({ siteIds: z.array(z.string()).optional(), dryRun: z.boolean().optional(), force: z.boolean().optional() });
 const ResolveReview = z.object({
   by: z.string().min(1),
   action: z.enum(['dismiss', 'accept']),
@@ -189,7 +189,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   f.post(`${PREFIX}/runs`, async (req, reply) => {
     const body = parse(RunBody, req.body);
     for (const id of body.siteIds ?? []) if (!repo.getSite(id)) throw new NotFoundError(`site ${id}`);
-    const { runId } = orchestrator.startRun({ trigger: 'api', siteIds: body.siteIds, dryRun: body.dryRun });
+    const { runId } = orchestrator.startRun({ trigger: 'api', siteIds: body.siteIds, dryRun: body.dryRun, force: body.force });
     return reply.code(202).send({ runId });
   });
   f.get<{ Querystring: { limit?: string } }>(`${PREFIX}/runs`, async (req) => repo.listRuns(req.query.limit ? Number(req.query.limit) : 20));

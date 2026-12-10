@@ -23,6 +23,8 @@ export interface SiteSession {
   /** Re-read the current page without navigating (after clicks / waits). */
   snapshot(): Promise<PageSnapshot>;
   click(selector: string, opts?: { kind?: PageKind; timeoutMs?: number }): Promise<PageSnapshot>;
+  /** Scroll to the bottom (infinite-scroll listings) and wait until more `itemSelector` matches appear (or timeout); one listing page. */
+  scroll(itemSelector: string, opts?: { timeoutMs?: number }): Promise<PageSnapshot>;
   fill(selector: string, value: string, opts?: { timeoutMs?: number }): Promise<void>;
   press(selector: string, key: string): Promise<void>;
   waitFor(selector: string, timeoutMs?: number): Promise<boolean>;

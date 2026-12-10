@@ -63,7 +63,8 @@ export const SkillFileSchema = z.object({
     json_path: z.string().optional(),
     sort: z.enum(['newest_first', 'deadline_asc', 'unknown']).default('unknown'),
     pagination: z.object({
-      type: z.enum(['next_button', 'url_param', 'load_more', 'json_offset', 'none']),
+      /** scroll = infinite scroll: scroll to the bottom and re-read the (growing) list until nothing new appears. */
+      type: z.enum(['next_button', 'url_param', 'load_more', 'scroll', 'json_offset', 'none']),
       selector: z.string().optional(),
       url_param: z.object({ name: z.string(), start: z.number().int().default(1), step: z.number().int().default(1) }).optional(),
       json_offset: z.object({ param: z.string(), size: z.number().int().positive().optional() }).optional(),

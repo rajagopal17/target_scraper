@@ -60,6 +60,8 @@ The context file is read at runtime, so it can change without code changes. Its 
 | D12 | ADB | **Public-only** (`auth: none`) | No stored ADB credentials |
 | D14 | CSV feeds | Sites with `kind: csv_feed` skip discovery/skill files/self-heal/LLM and run a deterministic importer (`src/feeds/`). **grants.gov**: open Search Grants → click "Export results as .csv" → keep file as `data/grants_gov/grants-search-YYYYMMDDHHMM.csv` (run time, Asia/Kolkata) → filter **NGO-eligible** `applicant_types` (nonprofits with/without 501c3, unrestricted) → keyword prefilter on title + categories → expiry on `close_date`, else `forecasted_close_date` (stale forecasts dropped; no date → keep, per D4b) → mandatory check → per-site dedup upsert (D4a). Same-day file already present → site `skipped`, browser never opened. Files older than **10 days** pruned each run; dry run keeps no file. Breakage: button/download missing or a mapped column gone → `drift_stopped`; 0 rows or >20 MB → `error` + `feed_error` attention | One cheap, stable daily export beats page-walking 1,300 items; no tokens |
 | D14a | robots.txt exception | simpler.grants.gov `robots.txt` disallows `/api/`; the export button calls it behind the scenes. **Accepted exception** (2026-12-10): one human-equivalent click per day, page navigations still robots-checked. Fallback if the button changes: official Simpler.Grants.gov API with a key via `credential_ref` | User-requested flow; minimal load; decision audited here |
+| D4d | Relevance rule | The LLM excludes **only** capital-intensive work (construction/renovation/civil works, heavy machinery, equipment supply or installation). Non-capital services, studies, software, logistics are kept (2026-12-10: the earlier "goods-only procurement" clause made the model drop non-consulting services the context allows) | Prompt must not be stricter than `extractor_context.md` |
+| D15 | Run cooldown | **Per site**: a site whose last **successful** (`ok`/`unapproved_recipe`), non-dry run finished < `cooldownHours` (default **10**, `scraper.config.yaml`) ago is `skipped` before any browser/LLM work, logging `last successful run <IST> (<h> ago); cooldown 10h, next allowed after <IST>; skipping`. Failed/drifted/blocked runs don't start the clock (retry right away). Dry runs neither count nor are blocked. `--force` (CLI / `npm run scrape`) or `"force": true` (`POST /runs`) bypasses. Last-run time = `site_runs.finished_at` (UTC), shown in IST | Prevents token burn from repeated manual runs without blocking recovery from failures |
 | D13 | Testing | Approval = dry-run sample + counts + fill rates + eyeball-confirmed known items. Regression = offline fixture replay (HAR/HTML) + recorded LLM responses | Zero-token CI |
 
 ## 4. Architecture
@@ -105,7 +107,7 @@ A skill file is a YAML document per site, versioned and stored in `skills/<site_
 
 - site metadata and **access tier** (1–4)
 - **auth** steps (with `{{cred.*}}` placeholders, never values)
-- **listing** definition: entry URL / API endpoint, item selector or JSON path, pagination rule, sort order assumption
+- **listing** definition: entry URL / API endpoint, item selector or JSON path, pagination rule (`next_button`, `url_param`, `load_more`, `scroll` for infinite-scroll lists, `json_offset`, `none`), sort order assumption
 - **field mappings**: selector/JSON path per column with a `fallback: llm` option
 - **detail page** rules and an optional **attachments** rule
 - **budget** overrides (≤ global caps)

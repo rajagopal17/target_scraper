@@ -3,6 +3,7 @@
 // Usage: npm run scrape                  live run of all enabled sites + CSV export
 //        npm run scrape -- --dry-run     try it without saving anything (no export)
 //        npm run scrape -- --site ungm   only the named site(s); repeat --site for more
+//        npm run scrape -- --force       ignore the per-site cooldown (sites that finished OK < cooldownHours ago)
 // Needs the container up: docker compose up -d
 import { spawnSync } from 'node:child_process';
 

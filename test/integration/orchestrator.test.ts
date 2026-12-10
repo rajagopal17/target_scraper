@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { RunInProgressError } from '../../src/core/errors.js';
 import { parseSkillYaml } from '../../src/skills/schema.js';
 import type { SiteInput } from '../../src/config/schema.js';
-import { ADB_SITE, adbPages, fixture, makeTestApp, runAndWait, UNW_SITE } from '../helpers/app.js';
+import { ADB_SITE, adbPages, fixture, makeTestApp, runAndWait, testConfig, UNW_SITE } from '../helpers/app.js';
 import { FakeFetcher } from '../helpers/fake-session.js';
 import { classifyFromPrompt } from '../helpers/llm.js';
 
@@ -184,5 +184,36 @@ describe('drift handling (F14)', () => {
     const run = await runAndWait(app, { trigger: 'cli', siteIds: ['adb_cms'] });
     expect((run.site_runs as SiteRun[])[0].status).toBe('blocked');
     expect(app.repo.getSite('adb_cms')!.status).toBe('blocked');
+  });
+});
+
+describe('per-site cooldown (D15)', () => {
+  const app10 = () => makeTestApp({ pages: adbPages(), sites: [ADB_SITE], config: testConfig((c) => { c.cooldownHours = 10; }) });
+
+  it('a site that finished OK < 10h ago is skipped with an IST message; --force and dry runs bypass it', async () => {
+    const app = app10();
+    app.approveSkillFile('adb_cms', 'adb_cms/skill.yaml');
+    const first = await runAndWait(app, { trigger: 'cli' });
+    expect((first.site_runs as SiteRun[])[0].status).toBe('ok');
+    const calls = app.transport.calls.length;
+
+    const second = (await runAndWait(app, { trigger: 'cli' })).site_runs as SiteRun[];
+    expect(second[0].status).toBe('skipped');
+    expect(second[0].error).toMatch(/^last successful run \d{4}-\d{2}-\d{2} \d{2}:\d{2} IST \(0\.0h ago\); cooldown 10h, next allowed after .* IST; skipping \(use --force to override\)$/);
+    expect(app.transport.calls.length).toBe(calls);                       // no tokens spent
+
+    expect(((await runAndWait(app, { trigger: 'cli', dryRun: true })).site_runs as SiteRun[])[0].status).toBe('ok');
+    expect(((await runAndWait(app, { trigger: 'cli', force: true })).site_runs as SiteRun[])[0].status).toBe('ok');
+  });
+
+  it('a failed run does not start the cooldown', async () => {
+    const pages = adbPages();
+    pages['https://cms.adb.org/consulting?page=1'] = (pages['https://cms.adb.org/consulting?page=1'] as string).replace(/table class="results"/, 'table class="results-v2"');
+    const app = makeTestApp({ pages, sites: [ADB_SITE], config: testConfig((c) => { c.cooldownHours = 10; }) });
+    app.approveSkillFile('adb_cms', 'adb_cms/skill.yaml');
+    await runAndWait(app, { trigger: 'cli' });                            // drift → not ok
+    app.fetcher.pages = adbPages();
+    const r = (await runAndWait(app, { trigger: 'cli' })).site_runs as SiteRun[];
+    expect(r[0].status).not.toBe('skipped');
   });
 });

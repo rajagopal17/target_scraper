@@ -31,7 +31,7 @@ docker compose --profile test run --rm test
 5. Commit the fixtures saved under `test/fixtures/<id>/`.
 
 CLI inside the container: `docker compose exec scraper node dist/cli.js discover --site adb_cms`
-(`run [--site id] [--dry-run]`, `record --site id`, `migrate`).
+(`run [--site id] [--dry-run]`, `record --site id`, `migrate`, `import-skill --site id --file recipe.yaml` to save a hand-edited recipe as a new draft for approval).
 
 ## CSV feed sites (`kind: csv_feed`, e.g. `grants_gov`)
 
@@ -40,6 +40,12 @@ No discovery or approval: the deterministic importer in `src/feeds/` runs as par
 `data/grants_gov/` (kept 10 days) and imports NGO-eligible, non-expired rows with dedup. A second run on
 the same day logs `grants.gov CSV for <date> already exists (...); skipping` and does nothing else.
 Try it without saving: `npm run scrape -- --dry-run --site grants_gov`. Design: `DESIGN.md` D14.
+
+## Run cooldown (token guard)
+
+Each site is skipped if it last finished OK less than `cooldownHours` (default 10) ago; the skip reason shows the
+last run and the next allowed time in IST. Override with `npm run scrape -- --force` (or `"force": true` on `POST /runs`).
+Failed runs don't count, so a broken site can be retried immediately. Design: `DESIGN.md` D15.
 
 ## Layout
 

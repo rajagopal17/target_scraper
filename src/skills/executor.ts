@@ -230,6 +230,8 @@ export async function executeSkill(skill: SkillFile, session: SiteSession, ctx: 
         const href = absolutize(el.getAttribute('href'), snap!.finalUrl);
         if (pg.type === 'next_button' && href && !/#$/.test(href) && href !== snap!.finalUrl) snap = await session.goto(href, 'listing');
         else snap = await session.click(pg.selector!, { kind: 'listing' });
+      } else if (pg.type === 'scroll') {
+        snap = await session.scroll(listing.item_selector!); // list grows in place; `fresh` below drops rows already seen
       } else {
         break;
       }

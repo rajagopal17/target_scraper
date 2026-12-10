@@ -51,3 +51,4 @@ pdf:
   maxChars: 12000
   namePattern: "(?i)(tor|terms of reference|rfp|eoi|call for proposal|cfp)"
 userAgent: "target_scraper/1.0 (+contact: procurement-bot@example.org)"
+cooldownHours: 10                # skip a site that finished OK < 10h ago (run with --force to override); 0 = off

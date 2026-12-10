@@ -361,6 +361,14 @@ export class Repository {
     this.db.prepare('UPDATE runs SET status=?, finished_at=?, summary=? WHERE id=?').run(status, nowIso(), JSON.stringify(summary), id);
   }
 
+  /** finished_at (UTC ISO) of the site's latest successful, non-dry run, or null. */
+  lastOkSiteRun(siteId: string): string | null {
+    const r = this.db.prepare(`SELECT sr.finished_at FROM site_runs sr JOIN runs r ON r.id = sr.run_id
+      WHERE sr.site_id = ? AND r.dry_run = 0 AND sr.status IN ('ok','unapproved_recipe') AND sr.finished_at IS NOT NULL
+      ORDER BY sr.finished_at DESC LIMIT 1`).get(siteId) as { finished_at: string } | undefined;
+    return r?.finished_at ?? null;
+  }
+
   getRun(id: string): Record<string, unknown> | null {
     const run = this.db.prepare('SELECT * FROM runs WHERE id=?').get(id) as Record<string, unknown> | undefined;
     if (!run) return null;
