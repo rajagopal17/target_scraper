@@ -47,6 +47,28 @@ Each site is skipped if it last finished OK less than `cooldownHours` (default 1
 last run and the next allowed time in IST. Override with `npm run scrape -- --force` (or `"force": true` on `POST /runs`).
 Failed runs don't count, so a broken site can be retried immediately. Design: `DESIGN.md` D15.
 
+## Web UI (optional addon)
+
+`ui/` is a separate Express app with its own `package.json`. The scraper does not depend on it, and it runs on the
+host, not in the container. It reads only the CSV exports in `data/` and the logs in `logs/`, and it starts runs
+through `scripts/scrape.mjs`.
+
+```powershell
+npm run ui:install   # once
+npm run ui           # http://127.0.0.1:8095  (UI_PORT to change; bound to localhost only)
+```
+
+- **Projects**: pick a dataset (newest `projects-*.csv` by default). Filter by deadline window, country (multi-country
+  locations split; ISO inverted names such as "Moldova, Republic of" normalised), sector, consultant type, source
+  site, published month, engagement length and expertise, plus keyword search. Facet counts update as you filter.
+- **Ask AI**: describe what you need. Only the projects in the current filter go to `gpt-5-mini` (override with
+  `UI_LLM_MODEL`; uses `OPENAI_API_KEY` from `.env`), in batches of 120, capped at `UI_LLM_MAX_ROWS` (default
+  1500). A token/cost estimate is shown before you send. Each match comes back with a fit score (1–3) and a reason.
+- **Selection**: tick projects (or "Select all matches"). The selection is kept per dataset in the browser.
+  "Export selected CSV" downloads them with the `ai_fit` / `ai_reason` columns.
+- **Logs**: live view of `logs/*.log` plus UI-started runs and AI calls. Filter by level, source, site or text.
+  "Start run" defaults to a dry run; a live run asks for confirmation.
+
 ## Layout
 
 | Path | What |

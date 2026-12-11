@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Opportunity Explorer · target_scraper</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">◎</span>
+      <div>
+        <h1>Opportunity Explorer</h1>
+        <p class="sub">target_scraper · exported projects</p>
+      </div>
+    </div>
+    <nav class="views" role="tablist" aria-label="Views">
+      <button role="tab" class="view-tab" data-view="projects" aria-selected="true">Projects</button>
+      <button role="tab" class="view-tab" data-view="logs" aria-selected="false">Logs <span id="logBadge" class="badge" hidden></span></button>
+    </nav>
+    <div class="top-actions">
+      <label class="dataset">
+        <span>Dataset</span>
+        <select id="datasetSelect" aria-label="CSV dataset"></select>
+      </label>
+      <span id="runPill" class="pill pill-idle" title="Scrape run status">idle</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- ================= PROJECTS ================= -->
+    <section id="view-projects" class="view" role="tabpanel">
+      <div class="hero">
+        <h2>Find the right <span class="grad">opportunities.</span></h2>
+        <p id="heroSub">Loading…</p>
+      </div>
+      <div class="stats" id="stats"></div>
+
+      <div class="layout">
+        <aside class="facets" aria-label="Filters">
+          <div class="facets-head">
+            <h2>Filters</h2>
+            <button id="clearFilters" class="link-btn" type="button">Clear all</button>
+          </div>
+          <label class="search">
+            <span class="sr-only">Keyword search</span>
+            <input id="keyword" type="search" placeholder="Search title, sector, expertise…" autocomplete="off">
+          </label>
+          <div id="facetGroups"></div>
+        </aside>
+
+        <div class="content">
+          <section class="ai-card" aria-labelledby="aiTitle">
+            <div class="ai-head">
+              <h2 id="aiTitle"><span class="spark" aria-hidden="true">✦</span> Ask AI to pick projects</h2>
+              <span id="aiModel" class="muted small"></span>
+            </div>
+            <textarea id="aiPrompt" rows="3" maxlength="2000"
+              placeholder="Describe what you are looking for, e.g. “Monitoring & evaluation work for an NGO on maternal health, deadline after January, outside the US”"></textarea>
+            <div class="ai-foot">
+              <span id="aiEstimate" class="muted small">AI searches only the projects in your current filter.</span>
+              <div class="ai-buttons">
+                <button id="aiClear" class="btn ghost" type="button" hidden>Clear AI results</button>
+                <button id="aiRun" class="btn primary" type="button">Find matches</button>
+              </div>
+            </div>
+            <div id="aiStatus" class="ai-status" hidden></div>
+          </section>
+
+          <div class="toolbar">
+            <div class="segmented" role="radiogroup" aria-label="Show">
+              <button data-mode="all" class="seg active" role="radio" aria-checked="true">In filter <b id="cntAll">0</b></button>
+              <button data-mode="ai" class="seg" role="radio" aria-checked="false">AI matches <b id="cntAi">0</b></button>
+              <button data-mode="selected" class="seg" role="radio" aria-checked="false">Selected <b id="cntSel">0</b></button>
+            </div>
+            <div class="toolbar-right">
+              <label class="sort">Sort
+                <select id="sortSelect">
+                  <option value="deadline">Deadline (soonest)</option>
+                  <option value="published">Published (newest)</option>
+                  <option value="name">Title (A–Z)</option>
+                  <option value="score">AI fit (best)</option>
+                </select>
+              </label>
+              <button id="selectVisible" class="btn ghost" type="button">Select shown</button>
+              <button id="clearSelection" class="btn ghost" type="button">Clear selection</button>
+              <button id="exportSel" class="btn soft" type="button">Export selected CSV</button>
+            </div>
+          </div>
+          <div id="activeChips" class="active-chips"></div>
+
+          <ul id="projectList" class="project-list" aria-live="polite"></ul>
+          <div class="more-wrap"><button id="showMore" class="btn ghost" type="button" hidden>Show more</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= LOGS ================= -->
+    <section id="view-logs" class="view" role="tabpanel" hidden>
+      <div class="logs-grid">
+        <section class="run-card" aria-labelledby="runTitle">
+          <h2 id="runTitle">Run the scraper</h2>
+          <p class="muted small">Runs <code>npm run scrape</code> (needs <code>docker compose up -d</code>). A live run spends LLM tokens.</p>
+          <label class="check"><input type="checkbox" id="runDry" checked> Dry run (save nothing)</label>
+          <label class="check"><input type="checkbox" id="runForce"> Ignore cooldown (--force)</label>
+          <label class="field">Sites <span class="muted small">(optional, comma separated)</span>
+            <input id="runSites" type="text" placeholder="e.g. grants_gov, unwomen_pi" autocomplete="off">
+          </label>
+          <button id="runStart" class="btn primary" type="button">Start run</button>
+          <p id="runInfo" class="muted small"></p>
+        </section>
+
+        <section class="log-panel" aria-labelledby="logTitle">
+          <div class="log-toolbar">
+            <h2 id="logTitle">Logs</h2>
+            <div class="level-toggles" id="levelToggles"></div>
+            <select id="logSource" aria-label="Source">
+              <option value="">All sources</option>
+              <option value="scraper">Scraper log files</option>
+              <option value="ui-run">UI runs &amp; AI</option>
+            </select>
+            <select id="logSite" aria-label="Site"><option value="">All sites</option></select>
+            <input id="logSearch" type="search" placeholder="Search logs…" aria-label="Search logs">
+            <label class="check compact"><input type="checkbox" id="logFollow" checked> Follow</label>
+          </div>
+          <ol id="logList" class="log-list"></ol>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="app.js" type="module"></script>
+</body>
+</html>
