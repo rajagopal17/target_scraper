@@ -21,7 +21,9 @@
     "run": "node dist/cli.js run",
     "record": "node dist/cli.js record",
     "export:csv": "node scripts/export-csv.mjs",
-    "scrape": "node scripts/scrape.mjs"
+    "scrape": "node scripts/scrape.mjs",
+    "ui:install": "npm --prefix ui install",
+    "ui": "npm --prefix ui start"
   },
   "dependencies": {
     "@fastify/swagger": "^9.5.0",
