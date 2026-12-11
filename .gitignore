@@ -8,4 +8,6 @@ logs/
 !.env.example
 # HAR recordings may contain cookies; never commit them
 test/fixtures/**/*.har
+# Page snapshots saved when a run stops on drift (run artifacts, not test fixtures)
+test/fixtures/**/drift_*.html
 *.log
