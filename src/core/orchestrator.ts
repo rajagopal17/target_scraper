@@ -219,7 +219,7 @@ export class Orchestrator {
         const g = guard;
         const res = await runGrantsGovFeed({ repo, config, logger: log }, {
           site, runId, today, dryRun: !!opts.dryRun, dataDir: this.d.dataDir,
-          openSession: async () => (session = await fetcher.open(site.id, { budget: g, respectRobots: true, acceptDownloads: true, signal: g.signal })),
+          openSession: async () => (session = await fetcher.open(site.id, { budget: g, respectRobots: true, acceptDownloads: true, signal: g.signal, requestDelayMs: eff.budget.requestDelayMs })),
         });
         counts = res.counts;
         if (res.status === 'skipped') return this.finishSite(site, runId, startedAt, 'skipped', counts, null, res.message);
@@ -235,7 +235,7 @@ export class Orchestrator {
         // F13 discovery (draft + dry run), no writes to projects
         const disc = config.budgets.discovery;
         guard = new BudgetGuard({ ...eff.budget, listingPages: disc.pages, detailPages: disc.pages, totalPages: disc.pages, llmTokens: disc.llmTokens, llmCalls: caps.llmCalls }, runBudget, Date.now, signal);
-        session = await fetcher.open(site.id, { budget: guard, respectRobots: site.auth === 'none', signal: guard.signal });
+        session = await fetcher.open(site.id, { budget: guard, respectRobots: site.auth === 'none', signal: guard.signal, requestDelayMs: eff.budget.requestDelayMs });
         const agent = new DiscoveryAgent({
           repo, llm: this.d.llm, store, config, context, logger: log, fixturesRoot: this.d.fixturesRoot, smartModel: config.llm.smart.model,
         });
@@ -256,7 +256,7 @@ export class Orchestrator {
       skillVersion = skill.version;
       guard = new BudgetGuard(eff.budget, runBudget, Date.now, signal);
       const storageState = site.auth === 'form' ? await this.d.sessionStore.load(site.id) : null;
-      session = await fetcher.open(site.id, { budget: guard, storageState, respectRobots: site.auth === 'none', signal: guard.signal });
+      session = await fetcher.open(site.id, { budget: guard, storageState, respectRobots: site.auth === 'none', signal: guard.signal, requestDelayMs: eff.budget.requestDelayMs });
       const ctx: ExecCtx = {
         site, repo, runId, today, logger: log, budget: guard, credentials: this.d.credentials,
         sessionStore: this.d.sessionStore, secrets: this.d.secrets, previousSeen: repo.previousSeen(site.id, runId),

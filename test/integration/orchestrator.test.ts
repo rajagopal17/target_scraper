@@ -18,6 +18,19 @@ describe('run orchestrator (F15)', () => {
     expect(app.repo.currentLock()).toBeNull();
   });
 
+  it("passes a site's requestDelayMs override to its browser session (default otherwise)", async () => {
+    const slow: SiteInput = { ...ADB_SITE, budgetOverrides: { requestDelayMs: [8000, 12000] } };
+    const app = makeTestApp({ pages: adbPages(), sites: [slow] });
+    app.approveSkillFile('adb_cms', 'adb_cms/skill.yaml');
+    await runAndWait(app, { trigger: 'cli' });
+    expect(app.fetcher.openOptions.map((o) => o.requestDelayMs)).toEqual([[8000, 12000]]);
+
+    const plain = makeTestApp({ pages: adbPages() });
+    plain.approveSkillFile('adb_cms', 'adb_cms/skill.yaml');
+    await runAndWait(plain, { trigger: 'cli', siteIds: ['adb_cms'] });
+    expect(plain.fetcher.openOptions[0].requestDelayMs).toEqual([0, 0]); // testConfig default
+  });
+
   it('one site throwing does not stop the next', async () => {
     const pages = adbPages();
     const fetcher = new FakeFetcher(pages, { entries: [] }, (siteId) => { if (siteId === 'aaa_broken') throw new Error('boom'); });

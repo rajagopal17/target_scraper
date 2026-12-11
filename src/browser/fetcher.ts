@@ -6,7 +6,7 @@ import type { Logger } from '../log/logger.js';
 import type { StorageState } from '../security/session-store.js';
 import { detectChallenge } from './challenge.js';
 import { downloadCapped, DownloadTooLargeError } from './download.js';
-import { Politeness } from './politeness.js';
+import { parseRetryAfter, Politeness } from './politeness.js';
 import { Robots } from './robots.js';
 import type { DownloadedFile, Fetcher, NetworkLog, OpenOptions, PageKind, PageSnapshot, SiteSession } from './types.js';
 
@@ -15,7 +15,10 @@ export interface FetcherOptions {
   requestDelayMs: [number, number];
   navTimeoutMs?: number;
   retryDelaysMs?: number[];
+  /** Minimum wait before the single retry after HTTP 403/429 (default 30 s). */
   blockedRetryDelayMs?: number;
+  /** Longest Retry-After we will honour; a site asking for more is given up for this run (default 120 s). */
+  maxBlockedRetryDelayMs?: number;
   headless?: boolean;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -109,7 +112,7 @@ class PlaywrightSiteSession implements SiteSession {
     private readonly opts: OpenOptions,
   ) {
     this.sleep = fetcher.options.sleep ?? sleepDefault;
-    this.politeness = new Politeness(fetcher.options.requestDelayMs, Date.now, this.sleep);
+    this.politeness = new Politeness(opts.requestDelayMs ?? fetcher.options.requestDelayMs, Date.now, this.sleep);
     this.budget = opts.budget;
   }
 
@@ -175,8 +178,17 @@ class PlaywrightSiteSession implements SiteSession {
         if (status === 403 || status === 429) {
           if (!blockedRetried) {
             blockedRetried = true;
-            this.fetcher.log.warn({ siteId: this.siteId, url, status }, 'HTTP blocked; retrying once');
-            await this.sleep(this.fetcher.options.blockedRetryDelayMs ?? 30_000);
+            const minWait = this.fetcher.options.blockedRetryDelayMs ?? 30_000;
+            const maxWait = this.fetcher.options.maxBlockedRetryDelayMs ?? 120_000;
+            const retryAfterMs = parseRetryAfter(resp?.headers()['retry-after']);
+            if (retryAfterMs !== null && retryAfterMs > maxWait) {
+              throw new SiteBlockedError(`HTTP ${status} at ${url}: site asks to retry after ${Math.round(retryAfterMs / 1000)}s (> ${Math.round(maxWait / 1000)}s); giving up for this run`, 'http_status');
+            }
+            const wait = Math.max(minWait, retryAfterMs ?? 0);
+            // rate limited: space out every later request in this session too, not just this one
+            const delay = status === 429 ? this.politeness.slowDown() : this.politeness.currentDelayMs;
+            this.fetcher.log.warn({ siteId: this.siteId, url, status, retryAfterMs, waitMs: wait, requestDelayMs: delay }, 'HTTP blocked; retrying once');
+            await this.sleep(wait);
             continue;
           }
           throw new SiteBlockedError(`HTTP ${status} at ${url}`, 'http_status');

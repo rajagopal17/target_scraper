@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { detectChallenge } from '../../src/browser/challenge.js';
 import { downloadCapped, DownloadTooLargeError } from '../../src/browser/download.js';
-import { Politeness } from '../../src/browser/politeness.js';
+import { parseRetryAfter, Politeness } from '../../src/browser/politeness.js';
 import { Robots } from '../../src/browser/robots.js';
 import { SiteBlockedError } from '../../src/core/errors.js';
 import { FakeSiteSession } from '../helpers/fake-session.js';
@@ -22,6 +22,30 @@ describe('politeness (F7)', () => {
     expect(slept).toEqual([2500]);
     await p.wait('https://b.org/1');
     expect(slept).toEqual([2500]);
+  });
+});
+
+describe('rate-limit handling (HTTP 429)', () => {
+  it('slowDown() doubles the delay range for later requests, with a floor and a cap', async () => {
+    let now = 0;
+    const slept: number[] = [];
+    const p = new Politeness([2000, 3000], () => now, async (ms) => { slept.push(ms); now += ms; }, () => 0);
+    expect(p.slowDown()).toEqual([4000, 6000]);
+    await p.wait('https://a.org/1');
+    await p.wait('https://a.org/2');
+    expect(slept).toEqual([4000]);
+    expect(p.slowDown(2, 10_000)).toEqual([8000, 10_000]);
+    expect(p.slowDown(2, 10_000)).toEqual([10_000, 10_000]);
+    expect(new Politeness([0, 0]).slowDown()).toEqual([1000, 1000]); // zero delay still backs off
+  });
+
+  it('parses Retry-After as seconds or an HTTP date', () => {
+    const now = Date.parse('2026-12-11T10:00:00Z');
+    expect(parseRetryAfter('45', now)).toBe(45_000);
+    expect(parseRetryAfter('Fri, 11 Dec 2026 10:01:30 GMT', now)).toBe(90_000);
+    expect(parseRetryAfter('Fri, 11 Dec 2026 09:00:00 GMT', now)).toBe(0);
+    expect(parseRetryAfter(undefined, now)).toBeNull();
+    expect(parseRetryAfter('soon', now)).toBeNull();
   });
 });
 

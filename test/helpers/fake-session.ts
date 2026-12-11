@@ -157,10 +157,13 @@ export class FakeSiteSession implements SiteSession {
 
 export class FakeFetcher implements Fetcher {
   readonly sessions: FakeSiteSession[] = [];
+  /** OpenOptions of every open() call, in order (lets tests check what the orchestrator passes). */
+  readonly openOptions: OpenOptions[] = [];
   constructor(public pages: Record<string, FakePage>, public network: NetworkLog = { entries: [] },
     private readonly onOpen?: (siteId: string) => void) {}
   async open(siteId: string, opts: OpenOptions): Promise<SiteSession> {
     this.onOpen?.(siteId);
+    this.openOptions.push(opts);
     const s = new FakeSiteSession(siteId, this.pages, opts.budget, this.network);
     this.sessions.push(s);
     return s;

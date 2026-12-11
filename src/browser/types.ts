@@ -46,6 +46,8 @@ export interface OpenOptions {
   /** Allow click-triggered downloads (csv_feed sites only). */
   acceptDownloads?: boolean;
   signal?: AbortSignal;
+  /** Per-site delay between requests to one host; falls back to the fetcher's default. */
+  requestDelayMs?: [number, number];
 }
 
 export interface Fetcher {

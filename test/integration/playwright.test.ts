@@ -32,6 +32,11 @@ describe.skipIf(!hasBrowser)('Playwright fetcher against a local server (F7, rea
       if (m) return html(fixture(`adb_cms/notice_${m[1]}.html`));
       if (url === '/challenge') return html('<html><head><title>Just a moment...</title></head><body><form id="challenge-form"></form></body></html>');
       if (url === '/forbidden') return html('no', 403);
+      if (url === '/rate-limited') {
+        if (hits[url] === 1) { res.writeHead(429, { 'content-type': 'text/html', 'retry-after': '0' }); res.end('slow down'); return; }
+        return html('<main>notice ok</main>');
+      }
+      if (url === '/rate-limited-long') { res.writeHead(429, { 'content-type': 'text/html', 'retry-after': '3600' }); res.end('slow down'); return; }
       if (url === '/private/x') return html('secret');
       if (url === '/redir-out') { res.writeHead(302, { location: base.replace('127.0.0.1', 'localhost') + '/private/x' }); res.end(); return; }
       html('not found', 404);
@@ -91,6 +96,23 @@ describe.skipIf(!hasBrowser)('Playwright fetcher against a local server (F7, rea
     try {
       await expect(session.goto(`${base}/challenge`, 'listing')).rejects.toBeInstanceOf(SiteBlockedError);
       expect(hits['/challenge']).toBe(1);
+    } finally { await session.close(); }
+  });
+
+  it('429 with Retry-After → waits, retries once and succeeds', async () => {
+    const session = await fetcher.open('t', {});
+    try {
+      const snap = await session.goto(`${base}/rate-limited`, 'detail');
+      expect(snap.html).toContain('notice ok');
+      expect(hits['/rate-limited']).toBe(2);
+    } finally { await session.close(); }
+  });
+
+  it('429 asking to wait longer than the cap → gives the site up at once (no long sleep)', async () => {
+    const session = await fetcher.open('t', {});
+    try {
+      await expect(session.goto(`${base}/rate-limited-long`, 'detail')).rejects.toThrow(/retry after 3600s/);
+      expect(hits['/rate-limited-long']).toBe(1);
     } finally { await session.close(); }
   });
 
