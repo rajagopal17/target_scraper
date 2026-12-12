@@ -1,9 +1,12 @@
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp, type App } from '../../src/app.js';
 import { loadContext } from '../../src/config/context.js';
 import { loadConfig } from '../../src/config/load.js';
+import { dropSchema, openDb, runMigrations } from '../../src/db/db.js';
+import { Repository } from '../../src/db/repository.js';
 import type { ScraperConfig, SiteInput } from '../../src/config/schema.js';
 import { ScriptedTransport } from '../../src/llm/adapter.js';
 import { silentLogger } from '../../src/log/logger.js';
@@ -59,17 +62,44 @@ export interface TestApp extends App {
   transport: ScriptedTransport;
   fetcher: FakeFetcher;
   tmp: string;
-  approveSkillFile(siteId: string, file: string): number;
+  approveSkillFile(siteId: string, file: string): Promise<number>;
 }
 
-export function makeTestApp(o: TestAppOptions = {}): TestApp {
+/** Postgres for tests: docker compose's postgres-test, or any URL in TEST_DATABASE_URL. */
+export function testDatabaseUrl(): string {
+  const url = process.env.TEST_DATABASE_URL;
+  if (!url) throw new Error('TEST_DATABASE_URL is not set; run the suite with `docker compose --profile test run --rm test`');
+  return url;
+}
+
+/** A schema name nobody else uses; each test app lives in its own and drops it on close. */
+export const testSchema = () => `t_${randomBytes(6).toString('hex')}`;
+
+const open: (() => Promise<void>)[] = [];
+/** Closes every app/repo opened since the last call (test/setup.ts runs it after each test). */
+export async function closeTestResources(): Promise<void> {
+  const all = open.splice(0);
+  for (const c of all.reverse()) await c().catch(() => undefined);
+}
+
+/** A bare migrated repository in its own schema (unit tests). */
+export async function testRepo(): Promise<Repository> {
+  const db = await openDb(testDatabaseUrl(), { schema: testSchema(), max: 4 });
+  open.push(async () => { await dropSchema(db).catch(() => undefined); await db.close(); });
+  await runMigrations(db);
+  return Repository.fromDb(db);
+}
+
+export async function makeTestApp(o: TestAppOptions = {}): Promise<TestApp> {
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'tscraper-'));
   const config = o.config ?? testConfig();
   const transport = new ScriptedTransport(o.respond ?? scriptedResponder, 'openai');
   const fetcher = o.fetcher ?? new FakeFetcher(o.pages ?? {});
-  const app = createApp({
+  const app = await createApp({
     config,
-    dbPath: ':memory:',
+    databaseUrl: testDatabaseUrl(),
+    dbSchema: testSchema(),
+    dropSchemaOnClose: true,
     logger: silentLogger(),
     llmTransports: { openai: transport },
     fetcherFactory: () => fetcher,
@@ -84,17 +114,21 @@ export function makeTestApp(o: TestAppOptions = {}): TestApp {
     credentials: o.credentials,
     sessionStore: o.sessionStore ?? { load: async () => null, save: async () => undefined, clear: async () => undefined },
   });
-  const approveSkillFile = (siteId: string, file: string): number => {
+  open.push(async () => {
+    await app.orchestrator.shutdown(5_000).catch(() => undefined);
+    await app.close();
+  });
+  const approveSkillFile = async (siteId: string, file: string): Promise<number> => {
     const skill = parseSkillYaml(fixture(file));
-    const v = app.store.saveDraft(siteId, skill, 'manual', null);
-    app.store.approve(siteId, v, 'tester');
+    const v = await app.store.saveDraft(siteId, skill, 'manual', null);
+    await app.store.approve(siteId, v, 'tester');
     return v;
   };
   return Object.assign(app, { transport, fetcher, tmp, approveSkillFile });
 }
 
 export async function runAndWait(app: App, opts: Parameters<App['orchestrator']['startRun']>[0]) {
-  const { runId } = app.orchestrator.startRun(opts);
+  const { runId } = await app.orchestrator.startRun(opts);
   await app.orchestrator.waitForRun(runId);
-  return app.repo.getRun(runId)!;
+  return (await app.repo.getRun(runId))!;
 }

@@ -1,4 +1,26 @@
 services:
+  # Postgres for all scraper data (projects, runs, skills index, audit, encrypted login sessions).
+  # No host port: only the scraper reaches it on the compose network. For psql from the host, set PG_BIND_PORT
+  # (e.g. 5434) and use the commented ports block.
+  postgres:
+    image: postgres:16-alpine
+    container_name: target_scraper_pg
+    environment:
+      POSTGRES_USER: scraper
+      POSTGRES_DB: target_scraper
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (long random string)}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # ports:
+    #   - "127.0.0.1:${PG_BIND_PORT:-5434}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scraper -d target_scraper"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
   scraper:
     build:
       context: .
@@ -14,6 +36,7 @@ services:
     environment:
       # No default key: compose refuses to start without one (the server also rejects short or placeholder keys).
       SCRAPER_API_KEY: ${SCRAPER_API_KEY:?set SCRAPER_API_KEY in .env (32+ random characters)}
+      DATABASE_URL: postgres://scraper:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/target_scraper
       SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
       LLM_MODE: ${LLM_MODE:-live}
       LOG_LEVEL: ${LOG_LEVEL:-info}
@@ -25,11 +48,31 @@ services:
       - ./test/fixtures:/app/test/fixtures
       - ./config:/app/config:ro
       - ./extractor_context.md:/app/extractor_context.md:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
     init: true
     stop_grace_period: 60s
     restart: unless-stopped
 
+  # Throwaway Postgres for the test suite (data in RAM, gone when stopped).
+  postgres-test:
+    profiles: ["test"]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: test
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U test -d test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   # Offline test suite: `docker compose --profile test run --rm test`
+  # Each test app gets its own schema in postgres-test, dropped when the app closes.
   test:
     profiles: ["test"]
     build:
@@ -37,6 +80,13 @@ services:
       target: test
     image: target_scraper:test
     ipc: host
+    depends_on:
+      postgres-test:
+        condition: service_healthy
     environment:
       LLM_MODE: live
       LOG_LEVEL: silent
+      TEST_DATABASE_URL: postgres://test:test@postgres-test:5432/test
+
+volumes:
+  pgdata:

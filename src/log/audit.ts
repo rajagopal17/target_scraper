@@ -15,7 +15,7 @@ export interface AuditEvent {
 /** Writes audit events to the `audit_log` table. Never pass secret values in `details`. */
 export class AuditLogger {
   constructor(private readonly repo: Repository) {}
-  record(e: AuditEvent): void {
-    this.repo.insertAudit(e);
+  async record(e: AuditEvent): Promise<void> {
+    await this.repo.insertAudit(e);
   }
 }

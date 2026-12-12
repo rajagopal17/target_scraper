@@ -25,10 +25,10 @@ function respond(req: { schemaName: string; user: string }) {
 
 async function setup(patch: (c: ScraperConfig) => void = () => undefined, resp: typeof respond = respond) {
   const config = testConfig(patch);
-  const app = makeTestApp({ config, extraApiKeys: KEYS, respond: resp as never });
+  const app = await makeTestApp({ config, extraApiKeys: KEYS, respond: resp as never });
   for (const p of PROJECTS) {
     const url = `https://example.org/${encodeURIComponent(p.project_name)}`;
-    app.repo.upsertProject({ ...p, related_url: url, expertise: null, consultant_type: null, engagement_period_months: null, published_date: null, dedup_hash: dedupHash('adb_cms', p.project_name, url) } as never, { runId: 'seed', siteId: 'adb_cms' });
+    await app.repo.upsertProject({ ...p, related_url: url, expertise: null, consultant_type: null, engagement_period_months: null, published_date: null, dedup_hash: dedupHash('adb_cms', p.project_name, url) } as never, { runId: 'seed', siteId: 'adb_cms' });
   }
   const f = await buildServer(app, { resolveHost: async () => ['93.184.216.34'] });
   closers.push(() => f.close());
@@ -62,7 +62,7 @@ describe('POST /projects/select (Ask AI)', () => {
     expect(est.statusCode).toBe(200);
     expect(est.json()).toMatchObject({ rows: 2, batches: 1 });
     expect(est.json().usd).toBeGreaterThan(0);
-    const id = (app.repo.queryProjects({ q: 'Road' }).items[0]).id;
+    const id = ((await app.repo.queryProjects({ q: 'Road' })).items[0]).id;
     const narrowed = await select(f, RUN, { prompt: 'maternal', ids: [id] });
     expect(narrowed.json().considered).toBe(1);
     expect(narrowed.json().matches).toEqual([]);

@@ -57,7 +57,7 @@ describe.skipIf(!hasBrowser)('Playwright fetcher against a local server (F7, rea
     try {
       const yaml = fixture('adb_cms/skill.yaml').replace('https://cms.adb.org/consulting?page=1', `${base}/consulting?page=1`);
       const skill = parseSkillYaml(yaml);
-      const app = makeTestApp();
+      const app = await makeTestApp();
       const site = { ...ADB_SITE, entryUrl: base, status: 'ready' as const, createdAt: '', updatedAt: '', auth: 'none' as const, attachments: false, enabled: true };
       const r = await executeSkill(skill, session, { site, repo: app.repo, runId: 'r', today: TODAY, logger: silentLogger(), budget: guard });
       expect(r.driftSignals).toEqual([]);

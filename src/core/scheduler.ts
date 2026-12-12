@@ -13,9 +13,9 @@ export function startScheduler(orch: Orchestrator, expr: string, timezone: strin
     return null;
   }
   if (!cron.validate(expr)) throw new Error(`invalid cron expression: ${expr}`);
-  const task = cron.schedule(expr, () => {
+  const task = cron.schedule(expr, async () => {
     try {
-      const { runId } = orch.startRun({ trigger: 'cron' });
+      const { runId } = await orch.startRun({ trigger: 'cron' });
       logger.info({ runId }, 'scheduled run started');
     } catch (e) {
       if (e instanceof RunInProgressError) logger.warn({ runId: e.runId }, 'scheduled run skipped: a run is in progress');

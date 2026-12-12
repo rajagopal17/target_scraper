@@ -104,18 +104,18 @@ export async function processCandidates(deps: PipelineDeps, input: PipelineInput
   const candidates = input.candidates.filter((c) => (seenUrls.has(c.url) ? false : (seenUrls.add(c.url), true)));
   counts.seen = candidates.length;
 
-  const review = (c: Candidate, reason: ReviewReason, detail: string, fields?: Partial<ProjectFields>) => {
+  const review = async (c: Candidate, reason: ReviewReason, detail: string, fields?: Partial<ProjectFields>) => {
     counts.review++;
     items.push({ url: c.url, outcome: 'review', reason: `${reason}: ${detail}` });
-    if (!dryRun) repo.addReview({ runId, siteId: site.id, url: c.url, reason, payload: { detail, fields: fields ?? c.fields } });
+    if (!dryRun) await repo.addReview({ runId, siteId: site.id, url: c.url, reason, payload: { detail, fields: fields ?? c.fields } });
   };
 
   // 0) unchanged since last run → zero cost
   for (const c of candidates) {
-    const cached = getItemCache(repo, site.id, c.url);
+    const cached = await getItemCache(repo, site.id, c.url);
     if (cached && cached.itemHash === c.itemHash) {
-      if (cached.outcome === 'stored' && repo.isKnown(site.id, cached.dedupHash)) {
-        if (!dryRun) repo.touchProject(cached.dedupHash, runId, c.url);
+      if (cached.outcome === 'stored' && await repo.isKnown(site.id, cached.dedupHash)) {
+        if (!dryRun) await repo.touchProject(cached.dedupHash, runId, c.url);
         counts.unchanged++;
         items.push({ url: c.url, outcome: 'unchanged', reason: 'cache' });
         continue;
@@ -139,8 +139,8 @@ export async function processCandidates(deps: PipelineDeps, input: PipelineInput
         const n = normalizeFields(c.fields, { fragmentRouted });
         if (n.project_name && n.related_url) {
           const h = dedupHash(site.id, n.project_name, n.related_url);
-          repo.expireProject(h);
-          setItemCache(repo, site.id, c.url, { itemHash: c.itemHash, outcome: 'expired', dedupHash: h });
+          await repo.expireProject(h);
+          await setItemCache(repo, site.id, c.url, { itemHash: c.itemHash, outcome: 'expired', dedupHash: h });
         }
       }
       continue;
@@ -153,13 +153,13 @@ export async function processCandidates(deps: PipelineDeps, input: PipelineInput
       items.push({ url: c.url, outcome: 'excluded', reason });
       exclusions.push({ project_name: c.fields.project_name ?? null, url: c.url, reason });
       prefilterDecisions.push({ url: c.url, include: false, reason });
-      if (!dryRun) setItemCache(repo, site.id, c.url, { itemHash: c.itemHash, outcome: 'excluded', dedupHash: '' });
+      if (!dryRun) await setItemCache(repo, site.id, c.url, { itemHash: c.itemHash, outcome: 'excluded', dedupHash: '' });
       continue;
     }
     toLlm.push(c);
   }
   if (prefilterDecisions.length) {
-    repo.logLlmCall({
+    await repo.logLlmCall({
       runId, siteId: site.id, skillVersion: skill?.version, purpose: 'classify_extract', provider: 'prefilter',
       model: 'prefilter', inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0, promptHash: null,
       decisions: prefilterDecisions,
@@ -183,23 +183,23 @@ export async function processCandidates(deps: PipelineDeps, input: PipelineInput
       const reason: ReviewReason = e instanceof SchemaInvalidError ? 'schema_invalid' : 'parse_error';
       if (!(e instanceof SchemaInvalidError || e instanceof LlmTransportError || e instanceof LlmGuardError || e instanceof ReplayMissError)) throw e;
       logger.warn({ siteId: site.id, err: (e as Error).message }, 'llm batch failed; routing to review');
-      for (const c of batch) review(c, reason, (e as Error).message.slice(0, 300));
+      for (const c of batch) await review(c, reason, (e as Error).message.slice(0, 300));
       continue;
     }
     const decisions: Decision[] = [];
     for (let i = 0; i < batch.length; i++) {
       const c = batch[i];
       const out = result.byIdx.get(i);
-      if (!out) { review(c, 'parse_error', 'item missing from LLM output'); continue; }
+      if (!out) { await review(c, 'parse_error', 'item missing from LLM output'); continue; }
       decisions.push({ url: c.url, include: out.include, reason: out.reason });
       if (!out.include) {
         counts.excluded++;
         items.push({ url: c.url, outcome: 'excluded', reason: out.reason });
         exclusions.push({ project_name: c.fields.project_name ?? out.fields.project_name, url: c.url, reason: out.reason });
-        if (!dryRun) setItemCache(repo, site.id, c.url, { itemHash: c.itemHash, outcome: 'excluded', dedupHash: '' });
+        if (!dryRun) await setItemCache(repo, site.id, c.url, { itemHash: c.itemHash, outcome: 'excluded', dedupHash: '' });
         continue;
       }
-      if (out.confidence < 0.5) { review(c, 'low_confidence', out.reason, mergeFields(c.fields, out.fields, c.url)); continue; }
+      if (out.confidence < 0.5) { await review(c, 'low_confidence', out.reason, mergeFields(c.fields, out.fields, c.url)); continue; }
 
       let merged = mergeFields(c.fields, out.fields, c.url);
       if (input.enrich) {
@@ -218,7 +218,7 @@ export async function processCandidates(deps: PipelineDeps, input: PipelineInput
         if (merged[k] && !norm[k]) logger.warn({ siteId: site.id, url: c.url, field: k, value: merged[k] }, 'invalid date set to null');
       }
       const invalid = validateMandatory(norm);
-      if (invalid) { review(c, 'missing_mandatory', invalid, norm); continue; }
+      if (invalid) { await review(c, 'missing_mandatory', invalid, norm); continue; }
       const hash = dedupHash(site.id, norm.project_name!, norm.related_url!);
 
       // 3) expiry filter
@@ -226,8 +226,8 @@ export async function processCandidates(deps: PipelineDeps, input: PipelineInput
         counts.expired++;
         items.push({ url: c.url, outcome: 'expired', reason: `deadline ${norm.deadline} < ${today}` });
         if (!dryRun) {
-          repo.expireProject(hash);
-          setItemCache(repo, site.id, c.url, { itemHash: c.itemHash, outcome: 'expired', dedupHash: hash });
+          await repo.expireProject(hash);
+          await setItemCache(repo, site.id, c.url, { itemHash: c.itemHash, outcome: 'expired', dedupHash: hash });
         }
         continue;
       }
@@ -236,11 +236,11 @@ export async function processCandidates(deps: PipelineDeps, input: PipelineInput
       const record = { ...norm, project_name: norm.project_name!, related_url: norm.related_url!, dedup_hash: hash };
       let outcome: 'new' | 'updated' | 'unchanged';
       if (dryRun) {
-        outcome = repo.isKnown(site.id, hash) ? 'unchanged' : 'new';
+        outcome = await repo.isKnown(site.id, hash) ? 'unchanged' : 'new';
       } else {
-        outcome = repo.upsertProject(record, { runId, siteId: site.id });
-        setItemCache(repo, site.id, c.url, { itemHash: c.itemHash, outcome: 'stored', dedupHash: hash });
-        if (c.detailUrl && c.detail) repo.setPageHash(site.id, c.detailUrl, c.detail.contentHash);
+        outcome = await repo.upsertProject(record, { runId, siteId: site.id });
+        await setItemCache(repo, site.id, c.url, { itemHash: c.itemHash, outcome: 'stored', dedupHash: hash });
+        if (c.detailUrl && c.detail) await repo.setPageHash(site.id, c.detailUrl, c.detail.contentHash);
       }
       counts[outcome]++;
       const row: Project12 = {
@@ -252,7 +252,7 @@ export async function processCandidates(deps: PipelineDeps, input: PipelineInput
       rows.push(row);
       items.push({ url: c.url, outcome, row });
     }
-    if (result.logId) repo.setLogDecisions(result.logId, decisions);
+    if (result.logId) await repo.setLogDecisions(result.logId, decisions);
     if (budgetError) break;
   }
   return { counts, items, rows, exclusions, llmCalls, budgetError };

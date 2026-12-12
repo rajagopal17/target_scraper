@@ -13,7 +13,7 @@ afterEach(async () => { for (const c of closers) await c(); closers = []; });
 
 async function server(o: { limits?: Partial<{ requestsPerMinute: number; runsPerHour: number; authFailuresPerMinute: number }>; opts?: ServerOptions } = {}) {
   const config = testConfig((c) => { Object.assign(c.api.rateLimit, o.limits ?? {}); });
-  const app = makeTestApp({ config, extraApiKeys: KEYS });
+  const app = await makeTestApp({ config, extraApiKeys: KEYS });
   const f = await buildServer(app, { resolveHost: async () => ['93.184.216.34'], ...o.opts });
   closers.push(async () => { await app.orchestrator.waitForRun(); await f.close(); });
   return { f, app };
@@ -37,7 +37,7 @@ describe('API guardrails', () => {
   it('audit actor is the key name, not the name claimed in the body', async () => {
     const { f, app } = await server();
     await f.inject({ method: 'POST', url: '/api/v1/runs', headers: { 'x-api-key': RUN }, payload: { dryRun: true, siteIds: ['adb_cms'] } });
-    const row = app.repo.db.prepare("SELECT actor, details FROM audit_log WHERE event = 'api_call' ORDER BY id DESC LIMIT 1").get() as { actor: string; details: string };
+    const row = (await app.repo.query("SELECT actor, details FROM audit_log WHERE event = 'api_call' ORDER BY id DESC LIMIT 1"))[0] as { actor: string; details: string };
     expect(row.actor).toBe('pipeline');
     expect(JSON.parse(row.details).requestId).toBeTruthy();
   });
@@ -113,18 +113,18 @@ describe('API guardrails', () => {
 });
 
 describe('guard helpers', () => {
-  it('parses scoped keys and rejects malformed entries', () => {
+  it('parses scoped keys and rejects malformed entries', async () => {
     expect(parseApiKeys('a'.repeat(40), KEYS).map((p) => `${p.name}:${p.scope}`)).toEqual(['admin:admin', 'reporting:read', 'pipeline:run']);
     expect(() => parseApiKeys('', 'nocolons')).toThrow(/name:scope:key/);
     expect(() => parseApiKeys('', `x:superuser:${READ}`)).toThrow(/scope/);
     expect(() => parseApiKeys('', `x:read:${READ};x:run:${RUN}`)).toThrow(/duplicate/);
   });
-  it('flags short and placeholder keys', () => {
+  it('flags short and placeholder keys', async () => {
     expect(weakKeyProblems('dev-local-key')).toHaveLength(1);
     expect(weakKeyProblems('change-me-to-a-long-random-string-please')[0]).toMatch(/placeholder/);
     expect(weakKeyProblems('Zq3'.repeat(15), `ci:read:short`)).toEqual(['key "ci" is shorter than 32 characters']);
   });
-  it('classifies addresses', () => {
+  it('classifies addresses', async () => {
     for (const ip of ['10.0.0.1', '172.20.1.1', '192.168.0.5', '127.0.0.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', 'fd00::1', 'fe80::1', '::ffff:10.0.0.1']) expect(isBlockedAddress(ip), ip).toBe(true);
     for (const ip of ['93.184.216.34', '8.8.8.8', '2606:4700::1111', '172.32.0.1']) expect(isBlockedAddress(ip), ip).toBe(false);
   });

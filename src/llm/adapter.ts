@@ -152,7 +152,7 @@ export class LlmService implements LlmProvider {
     const total = res.usage.input + res.usage.output;
     budget?.settleTokens(total);
     const cost = this.costUsd(res.model, res.usage);
-    const logId = this.o.repo?.logLlmCall({
+    const logId = await this.o.repo?.logLlmCall({
       runId: ctx.runId, siteId: ctx.siteId, skillVersion: ctx.skillVersion, purpose,
       provider: tier.provider, model: res.model, inputTokens: res.usage.input, outputTokens: res.usage.output,
       cachedTokens: res.usage.cached, costUsd: cost, promptHash,

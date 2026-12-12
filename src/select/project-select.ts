@@ -67,9 +67,9 @@ export class ProjectSelector {
     return p ? { input: p.input, output: p.output, model } : null;
   }
 
-  budget(): BudgetStatus {
+  async budget(): Promise<BudgetStatus> {
     const since = new Date(this.now() - 24 * 3_600_000).toISOString();
-    const spent = this.d.repo.llmSpendSince(since, RUN_PREFIX);
+    const spent = await this.d.repo.llmSpendSince(since, RUN_PREFIX);
     const daily = this.cfg.dailyUsd;
     return { dailyUsd: daily, spent24hUsd: +spent.toFixed(6), remainingUsd: +Math.max(0, daily - spent).toFixed(6) };
   }
@@ -85,9 +85,9 @@ export class ProjectSelector {
   }
 
   /** Rows the selection would consider: the filter (default status=active), optionally narrowed to `ids`. */
-  candidates(filter: Parameters<Repository['projectsForSelection']>[0], ids?: number[]): Project12[] {
+  async candidates(filter: Parameters<Repository['projectsForSelection']>[0], ids?: number[]): Promise<Project12[]> {
     const max = this.cfg.maxRows;
-    let rows = this.d.repo.projectsForSelection(filter, ids ? Number.MAX_SAFE_INTEGER : max);
+    let rows = await this.d.repo.projectsForSelection(filter, ids ? Number.MAX_SAFE_INTEGER : max);
     if (ids) { const want = new Set(ids); rows = rows.filter((p) => p.id !== null && want.has(p.id)); }
     if (rows.length > max) throw new ValidationError(`more than ${max} projects match; narrow the filter (or pass ids) to ${max} or fewer`);
     return rows;
@@ -98,10 +98,10 @@ export class ProjectSelector {
     if (!cfg.enabled) throw new ScraperError('project selection is disabled (api.select.enabled)', 'SELECT_DISABLED');
     const price = this.price();
     if (!price) throw new ScraperError(`no price configured for model ${this.d.config().llm.cheap.model} in llm.pricing; selection stays off so the spend cap cannot be bypassed`, 'SELECT_DISABLED');
-    if (!rows.length) return { matches: [], considered: 0, usage: { input: 0, output: 0 }, costUsd: 0, model: price.model, budget: this.budget() };
+    if (!rows.length) return { matches: [], considered: 0, usage: { input: 0, output: 0 }, costUsd: 0, model: price.model, budget: await this.budget() };
 
     const est = this.estimate(rows).usd ?? 0;
-    const before = this.budget();
+    const before = await this.budget();
     if (before.spent24hUsd + est > before.dailyUsd) {
       throw new BudgetError(`selection budget reached: $${before.spent24hUsd.toFixed(3)} of $${before.dailyUsd.toFixed(2)} spent in the last 24 h, this request needs about $${est.toFixed(3)}`);
     }
@@ -148,6 +148,6 @@ export class ProjectSelector {
     }
     const matches = [...found].map(([id, m]) => ({ id, ...m, project: byId.get(id)! })).sort((a, b) => b.score - a.score || a.id - b.id);
     const costUsd = +((usage.input * price.input + usage.output * price.output) / 1e6).toFixed(6);
-    return { matches, considered: rows.length, usage, costUsd, model, budget: this.budget() };
+    return { matches, considered: rows.length, usage, costUsd, model, budget: await this.budget() };
   }
 }

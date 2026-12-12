@@ -29,13 +29,13 @@ const listingProposal = {
   detail_open: 'when_needed', content_selector: 'main', landmark_selector: 'table.results', landmark_text: 'Consulting Opportunities', notes: 'tabular listing',
 };
 
-function discoveryApp() {
+async function discoveryApp() {
   const pages = {
     ...adbPages(),
     'https://cms.adb.org': '<html><body><main><h1>ADB CMS</h1><a href="/about">About</a><a href="/consulting?page=1">Consulting Opportunities</a><a href="/login">Login</a></main></body></html>',
   };
   let hop = 0;
-  return makeTestApp({
+  return await makeTestApp({
     pages,
     respond: (req) => {
       if (req.schemaName === 'nav_decision') {
@@ -53,7 +53,7 @@ function discoveryApp() {
 
 describe('REST API contract (F16)', () => {
   it('health is public; everything else needs a valid key (401)', async () => {
-    const f = await server(makeTestApp());
+    const f = await server(await makeTestApp());
     const h = await f.inject({ method: 'GET', url: '/api/v1/health' });
     expect(h.statusCode).toBe(200);
     expect(h.json()).toMatchObject({ status: 'ok', db: 'ok', browser: 'ok' });
@@ -65,7 +65,7 @@ describe('REST API contract (F16)', () => {
   });
 
   it('sites CRUD + validation + reset-status', async () => {
-    const f = await server(makeTestApp());
+    const f = await server(await makeTestApp());
     expect((await f.inject({ method: 'GET', url: '/api/v1/sites', headers: H })).json()).toHaveLength(2);
     const created = await f.inject({ method: 'POST', url: '/api/v1/sites', headers: H, payload: { id: 'new_site', name: 'New', entryUrl: 'https://n.org' } });
     expect(created.statusCode).toBe(201);
@@ -84,12 +84,12 @@ describe('REST API contract (F16)', () => {
   });
 
   it('discovery → draft with dry-run report → one attention item per site → approve → run → projects/export', async () => {
-    const app = discoveryApp();
+    const app = await discoveryApp();
     const f = await server(app);
     const d = await f.inject({ method: 'POST', url: '/api/v1/sites/adb_cms/discover', headers: H });
     expect(d.statusCode).toBe(202);
     await app.orchestrator.waitForRun(d.json().runId);
-    expect(app.repo.queryProjects({ status: 'all' }).total).toBe(0); // discovery never writes projects
+    expect((await app.repo.queryProjects({ status: 'all' })).total).toBe(0); // discovery never writes projects
 
     const attention = (await f.inject({ method: 'GET', url: '/api/v1/attention', headers: H })).json();
     expect(attention.filter((a: { site_id: string }) => a.site_id === 'adb_cms')).toHaveLength(1);
@@ -110,11 +110,11 @@ describe('REST API contract (F16)', () => {
     expect((await f.inject({ method: 'POST', url: '/api/v1/skills/adb_cms/1/approve', headers: H, payload: { approvedBy: 'raja' } })).statusCode).toBe(200);
     expect((await f.inject({ method: 'GET', url: '/api/v1/attention', headers: H })).json()).toHaveLength(0);
 
-    app.repo.acquireLock('someone-else', 60_000);
+    await app.repo.acquireLock('someone-else', 60_000);
     const busy = await f.inject({ method: 'POST', url: '/api/v1/runs', headers: H, payload: {} });
     expect(busy.statusCode).toBe(409);
     expect(busy.json().error.code).toBe('RUN_IN_PROGRESS');
-    app.repo.releaseLock('someone-else');
+    await app.repo.releaseLock('someone-else');
     const r = await f.inject({ method: 'POST', url: '/api/v1/runs', headers: H, payload: { siteIds: ['adb_cms'] } });
     expect(r.statusCode).toBe(202);
     await app.orchestrator.waitForRun(r.json().runId);
@@ -135,7 +135,7 @@ describe('REST API contract (F16)', () => {
 
     const usage = (await f.inject({ method: 'GET', url: '/api/v1/usage?site=adb_cms', headers: H })).json();
     expect(usage.totals.calls).toBeGreaterThan(0);
-    const audit = app.repo.listAudit().filter((a) => a.event === 'api_call');
+    const audit = (await app.repo.listAudit()).filter((a) => a.event === 'api_call');
     // The key decides the actor; the name sent in the body is kept as onBehalfOf.
     expect(audit.every((a) => a.actor === 'admin')).toBe(true);
     expect(JSON.stringify(audit)).toContain('raja');
@@ -143,35 +143,35 @@ describe('REST API contract (F16)', () => {
   });
 
   it('skills diff/reject + review accept/dismiss + attention resolve', async () => {
-    const app = makeTestApp();
+    const app = await makeTestApp();
     const f = await server(app);
-    app.approveSkillFile('adb_cms', 'adb_cms/skill.yaml');
-    app.store.saveDraft('adb_cms', { ...app.store.latestApproved('adb_cms')!.skill, notes: 'v2' }, 'manual', null);
+    await app.approveSkillFile('adb_cms', 'adb_cms/skill.yaml');
+    await app.store.saveDraft('adb_cms', { ...(await app.store.latestApproved('adb_cms'))!.skill, notes: 'v2' }, 'manual', null);
     const diff = await f.inject({ method: 'GET', url: '/api/v1/skills/adb_cms/2/diff?against=1', headers: H });
     expect(diff.headers['content-type']).toMatch(/text\/plain/);
     expect(diff.body).toMatch(/\+notes: v2/);
     expect((await f.inject({ method: 'GET', url: '/api/v1/skills/adb_cms/9', headers: H })).statusCode).toBe(404);
     expect((await f.inject({ method: 'POST', url: '/api/v1/skills/adb_cms/2/reject', headers: H, payload: { by: 'raja', notes: 'no' } })).statusCode).toBe(200);
-    expect(app.store.list('adb_cms').find((v) => v.version === 2)!.status).toBe('retired');
+    expect((await app.store.list('adb_cms')).find((v) => v.version === 2)!.status).toBe('retired');
 
-    const id = app.repo.addReview({ runId: 'r', siteId: 'adb_cms', url: 'https://cms.adb.org/notice/1', reason: 'low_confidence', payload: { fields: { project_name: 'Some consulting job' } } });
-    const id2 = app.repo.addReview({ runId: 'r', siteId: 'adb_cms', url: null, reason: 'parse_error', payload: {} });
+    const id = await app.repo.addReview({ runId: 'r', siteId: 'adb_cms', url: 'https://cms.adb.org/notice/1', reason: 'low_confidence', payload: { fields: { project_name: 'Some consulting job' } } });
+    const id2 = await app.repo.addReview({ runId: 'r', siteId: 'adb_cms', url: null, reason: 'parse_error', payload: {} });
     expect((await f.inject({ method: 'GET', url: '/api/v1/review', headers: H })).json()).toHaveLength(2);
     const acc = await f.inject({ method: 'POST', url: `/api/v1/review/${id}/resolve`, headers: H, payload: { by: 'raja', action: 'accept', fields: { deadline: '20 Feb 2027' } } });
     expect(acc.json()).toMatchObject({ ok: true, outcome: 'new' });
-    expect(app.repo.queryProjects().items[0]).toMatchObject({ project_name: 'Some consulting job', deadline: '2027-02-20' });
+    expect((await app.repo.queryProjects()).items[0]).toMatchObject({ project_name: 'Some consulting job', deadline: '2027-02-20' });
     const bad = await f.inject({ method: 'POST', url: `/api/v1/review/${id2}/resolve`, headers: H, payload: { by: 'raja', action: 'accept' } });
     expect(bad.statusCode).toBe(400);
     expect((await f.inject({ method: 'POST', url: `/api/v1/review/${id2}/resolve`, headers: H, payload: { by: 'raja', action: 'dismiss' } })).statusCode).toBe(200);
 
-    const aid = app.repo.upsertAttention('drift_stopped', 'adb_cms', null, 'x');
+    const aid = await app.repo.upsertAttention('drift_stopped', 'adb_cms', null, 'x');
     expect((await f.inject({ method: 'POST', url: `/api/v1/attention/${aid}/resolve`, headers: H, payload: { by: 'raja' } })).statusCode).toBe(200);
     expect((await f.inject({ method: 'GET', url: '/api/v1/attention?resolved=true', headers: H })).json().length).toBeGreaterThan(0);
   });
 
   it('host client can trigger a run and read projects (F19)', async () => {
-    const app = makeTestApp({ pages: adbPages() });
-    app.approveSkillFile('adb_cms', 'adb_cms/skill.yaml');
+    const app = await makeTestApp({ pages: adbPages() });
+    await app.approveSkillFile('adb_cms', 'adb_cms/skill.yaml');
     const f = await server(app);
     await f.listen({ port: 0, host: '127.0.0.1' });
     const client = new TargetScraperClient({ baseUrl: `http://127.0.0.1:${(f.server.address() as AddressInfo).port}`, apiKey: 'test-key' });

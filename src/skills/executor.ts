@@ -116,10 +116,10 @@ export function checkDrift(skill: SkillFile, html: string | null, items: Candida
   return signals;
 }
 
-function isKnownOrExpired(c: Candidate, ctx: ExecCtx): 'known' | 'expired' | null {
+async function isKnownOrExpired(c: Candidate, ctx: ExecCtx): Promise<'known' | 'expired' | null> {
   if (c.fields.deadline && c.fields.deadline < ctx.today) return 'expired';
-  if (isUnchangedKnown(ctx.repo, ctx.site.id, c.url, c.itemHash)) return 'known';
-  if (c.fields.project_name && c.fields.related_url && ctx.repo.isKnown(ctx.site.id, dedupHash(ctx.site.id, c.fields.project_name, c.fields.related_url))) return 'known';
+  if (await isUnchangedKnown(ctx.repo, ctx.site.id, c.url, c.itemHash)) return 'known';
+  if (c.fields.project_name && c.fields.related_url && await ctx.repo.isKnown(ctx.site.id, dedupHash(ctx.site.id, c.fields.project_name, c.fields.related_url))) return 'known';
   return null;
 }
 
@@ -202,7 +202,8 @@ export async function executeSkill(skill: SkillFile, session: SiteSession, ctx: 
     for (const c of fresh) { seen.add(c.url); res.candidates.push(c); }
 
     if (listing.sort !== 'unknown' && fresh.length) {
-      const states = fresh.map((c) => isKnownOrExpired(c, ctx));
+      const states: ('known' | 'expired' | null)[] = [];
+      for (const c of fresh) states.push(await isKnownOrExpired(c, ctx));
       if (states.every((s) => s !== null)) {
         res.stoppedEarly = true;
         res.stopReason = states.every((s) => s === 'expired') ? 'expired_page' : 'known_page';
@@ -251,7 +252,7 @@ export async function executeSkill(skill: SkillFile, session: SiteSession, ctx: 
       if (!needed) continue;
       if (/\.pdf($|\?)/i.test(c.url)) continue; // attachments are handled by F12
       if (c.fields.deadline && c.fields.deadline < ctx.today) continue; // will be dropped anyway
-      if (isUnchangedKnown(ctx.repo, site.id, c.url, c.itemHash)) continue;
+      if (await isUnchangedKnown(ctx.repo, site.id, c.url, c.itemHash)) continue;
       if (opened >= (ctx.maxDetailPages ?? Infinity) || (ctx.budget && !ctx.budget.canConsume('detailPage'))) {
         res.stoppedEarly = true;
         res.stopReason = 'budget';
