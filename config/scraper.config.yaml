@@ -7,14 +7,15 @@ db:
   path: data/projects.db
 contextFile: extractor_context.md
 llm:
-  # Pinned at build (2026-11-29). Change here only; no code change needed.
+  # Pinned 2026-12-12 (gpt-5-mini was retired by OpenAI: 404 "deprecated"). Change here only; no code change needed.
   # gpt-5 family are reasoning models: reasoning tokens count toward maxOutputTokens, so these are higher
   # than SPEC's 2000/4000 (a 10-item batch alone needs ~2.5k output tokens).
-  cheap: { provider: openai, model: "gpt-5-mini", maxOutputTokens: 8000, reasoningEffort: minimal }
+  # gpt-5.4-mini rejects reasoningEffort "minimal"; "none" is its lowest setting.
+  cheap: { provider: openai, model: "gpt-5.4-mini", maxOutputTokens: 8000, reasoningEffort: none }
   # The OpenAI project has no gpt-5 access (checked 2026-11-29); gpt-5.4-mini is the strongest model available to it.
   smart: { provider: openai, model: "gpt-5.4-mini", maxOutputTokens: 16000, reasoningEffort: low }
   pricing:                         # USD per 1M tokens, for cost estimates — verify against your contract
-    "gpt-5-mini": { input: 0.25, cachedInput: 0.025, output: 2.0 }
+    "gpt-5-mini": { input: 0.25, cachedInput: 0.025, output: 2.0 }      # retired; kept to price older log rows
     "gpt-5.4-mini": { input: 0.75, cachedInput: 0.075, output: 4.5 }   # estimate — not verified
 budgets:
   perSiteDefault:

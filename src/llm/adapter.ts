@@ -12,6 +12,7 @@ import type { Logger } from '../log/logger.js';
 import type { SecretRegistry } from '../security/credentials.js';
 import type {
   LlmCallContext, LlmProvider, LlmRequest, LlmResult, LlmUsage, ModelTransport, Tier, TransportResponse,
+  ReasoningEffort,
 } from './types.js';
 
 export type LlmMode = 'live' | 'record' | 'replay';
@@ -160,7 +161,7 @@ export class LlmService implements LlmProvider {
     return { ...res, logId };
   }
 
-  private async dispatch<T>(req: LlmRequest<T>, tier: { provider: string; model: string; reasoningEffort?: 'minimal' | 'low' | 'medium' | 'high' }, maxOut: number,
+  private async dispatch<T>(req: LlmRequest<T>, tier: { provider: string; model: string; reasoningEffort?: ReasoningEffort }, maxOut: number,
     promptHash: string, signal?: AbortSignal): Promise<TransportResponse> {
     const fixtureFile = path.join(this.fixturesDir, `${promptHash}.json`);
     if (this.mode === 'replay') {

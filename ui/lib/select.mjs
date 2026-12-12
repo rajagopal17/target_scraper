@@ -3,7 +3,9 @@
 import OpenAI from 'openai';
 import { recordRunLine } from './logs.mjs';
 
-export const MODEL = process.env.UI_LLM_MODEL ?? 'gpt-5-mini';
+export const MODEL = process.env.UI_LLM_MODEL ?? 'gpt-5.4-mini';
+// Lowest reasoning setting the model accepts: the original gpt-5 models take "minimal", gpt-5.4 and later take "none".
+const EFFORT = process.env.UI_LLM_REASONING_EFFORT ?? (/^gpt-5(-mini|-nano)?$/.test(MODEL) ? 'minimal' : 'none');
 // USD per 1M tokens, mirrors config/scraper.config.yaml (estimate only).
 const PRICING = { 'gpt-5-mini': { input: 0.25, output: 2.0 }, 'gpt-5.4-mini': { input: 0.75, output: 4.5 } };
 // Unknown model: the budget still has to count something, so use UI_LLM_PRICE_INPUT/OUTPUT or a deliberately high rate.
@@ -80,7 +82,7 @@ export async function selectProjects(need, projects) {
         ],
         response_format: { type: 'json_schema', json_schema: { name: 'project_selection', schema: SCHEMA, strict: true } },
         max_completion_tokens: 8000,
-        ...(MODEL.startsWith('gpt-5') ? { reasoning_effort: 'minimal' } : {}),
+        ...(MODEL.startsWith('gpt-5') ? { reasoning_effort: EFFORT } : {}),
       });
       usage.input += res.usage?.prompt_tokens ?? 0;
       usage.output += res.usage?.completion_tokens ?? 0;

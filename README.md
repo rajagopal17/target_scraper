@@ -61,7 +61,7 @@ npm run ui           # http://127.0.0.1:8095  (UI_PORT to change; bound to local
 - **Projects**: pick a dataset (newest `projects-*.csv` by default). Filter by deadline window, country (multi-country
   locations split; ISO inverted names such as "Moldova, Republic of" normalised), sector, consultant type, source
   site, published month, engagement length and expertise, plus keyword search. Facet counts update as you filter.
-- **Ask AI**: describe what you need. Only the projects in the current filter go to `gpt-5-mini` (override with
+- **Ask AI**: describe what you need. Only the projects in the current filter go to `gpt-5.4-mini` (override with
   `UI_LLM_MODEL`; uses `OPENAI_API_KEY` from `.env`), in batches of 120, capped at `UI_LLM_MAX_ROWS` (default
   1500). A token/cost estimate is shown before you send. Each match comes back with a fit score (1–3) and a reason.
 - **Selection**: tick projects (or "Select all matches"). The selection is kept per dataset in the browser.
@@ -91,7 +91,8 @@ Each user runs the UI on their own machine. The server assumes other web pages i
 | `UI_TOKEN` | unset | shared secret, ≥ 24 chars; required when `UI_HOST` is not loopback |
 | `UI_ALLOWED_HOSTS` | unset | extra `host[:port]` names to answer, comma-separated |
 | `UI_LLM_DAILY_USD` | `2` | daily cap for Ask AI spend |
-| `UI_LLM_MODEL` / `UI_LLM_MAX_ROWS` | `gpt-5-mini` / `1500` | model and per-request row cap |
+| `UI_LLM_MODEL` / `UI_LLM_MAX_ROWS` | `gpt-5.4-mini` / `1500` | model and per-request row cap |
+| `UI_LLM_REASONING_EFFORT` | `none` (`minimal` for gpt-5/-mini/-nano) | sent as `reasoning_effort` for gpt-5 models |
 | `UI_LLM_PRICE_INPUT` / `_OUTPUT` | `5` / `20` | USD per 1M tokens used for the cap when the model has no built-in price |
 
 Tests: `npm --prefix ui test`.
@@ -118,9 +119,10 @@ Tests: `npm --prefix ui test`.
 - **LLM secret guard**: SPEC says reject any prompt matching `/password|passwd|cookie/i`. Almost every page has a
   cookie banner or a "Forgot password?" link, so that rule would block every call. The guard instead rejects
   key/value-shaped secrets (`password: …`, `Cookie: sid=…`) and any credential value loaded in this process.
-- **Models / output tokens**: pinned `gpt-5-mini` (cheap) and `gpt-5` (smart). These are reasoning models, and
-  reasoning tokens count against the output limit, so `maxOutputTokens` is 8000/16000 (not 2000/4000), with
-  `reasoningEffort` set to minimal/low. Pricing in the config is an estimate; check it against your contract.
+- **Models / output tokens**: pinned `gpt-5.4-mini` for both tiers (`gpt-5-mini` was retired by OpenAI on
+  2026-12-12; the project's key has no `gpt-5` access). These are reasoning models, and reasoning tokens count
+  against the output limit, so `maxOutputTokens` is 8000/16000 (not 2000/4000), with `reasoningEffort` set to
+  none/low (`gpt-5.4-mini` rejects `minimal`). Pricing in the config is an estimate; check it against your contract.
 - **Expired before LLM**: items whose listing deadline is already past are dropped before the LLM call, which saves
   tokens. The result is the same as in SPEC.
 - **Per-item cache**: unchanged listing items, keyed `item:<url>` in `page_cache`, skip detail fetches and LLM calls

@@ -31,7 +31,7 @@ describe('LLM adapter (F5)', () => {
     const r = await s.complete(req(), ctx);
     expect(r.data).toEqual({ answer: 'ok', n: 3 });
     const row = repo.db.prepare('SELECT * FROM extraction_log').get() as Record<string, number | string>;
-    expect(row.model).toBe('gpt-5-mini');
+    expect(row.model).toBe('gpt-5.4-mini');
     expect(row.input_tokens).toBeGreaterThan(0);
     expect(row.cost_usd).toBeGreaterThan(0);
     expect(String(row.prompt_hash)).toMatch(/^[a-f0-9]{64}$/);
