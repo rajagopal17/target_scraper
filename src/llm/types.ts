@@ -37,6 +37,9 @@ export interface LlmProvider {
   configure?(config: import('../config/schema.js').ScraperConfig): void;
 }
 
+/** Reasoning setting; which values a model accepts depends on the model (gpt-5.4 family: none..xhigh, gpt-5: minimal..high). */
+export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+
 /** Provider-specific wire call. Everything else (budget, retries, validation, logging) is shared. */
 export interface TransportRequest {
   model: string;
@@ -45,7 +48,7 @@ export interface TransportRequest {
   jsonSchema: Record<string, unknown>;
   schemaName: string;
   maxOutputTokens: number;
-  reasoningEffort?: 'minimal' | 'low' | 'medium' | 'high';
+  reasoningEffort?: ReasoningEffort;
   signal?: AbortSignal;
 }
 

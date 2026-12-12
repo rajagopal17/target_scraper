@@ -34,8 +34,11 @@ const TierSchema = z.object({
   provider: z.enum(['openai', 'anthropic', 'fake']),
   model: z.string().min(1),
   maxOutputTokens: z.number().int().positive(),
-  /** For reasoning models (e.g. gpt-5 family): minimal | low | medium | high. Reasoning tokens count toward maxOutputTokens. */
-  reasoningEffort: z.enum(['minimal', 'low', 'medium', 'high']).optional(),
+  /**
+   * For reasoning models. gpt-5 / gpt-5-mini: minimal | low | medium | high. gpt-5.4 family: none | low | medium | high | xhigh.
+   * The API rejects a value the model does not support. Reasoning tokens count toward maxOutputTokens.
+   */
+  reasoningEffort: z.enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh']).optional(),
 });
 
 export const ScraperConfigSchema = z.object({
