@@ -177,7 +177,8 @@ function renderStats(base) {
   ];
   const srcs = new Set(state.projects.map((p) => p.source)).size;
   $('#heroSub').textContent = `${state.projects.length} projects from ${srcs} source${srcs === 1 ? '' : 's'} · dataset ${state.file?.replace(/^projects-|\.csv$/g, '') ?? '—'}`;
-  $('#stats').innerHTML = items.map(([k, v, tone]) => `<div class="stat" style="${toneVars(tone)}"><div class="v">${v}</div><div class="k">${k}</div></div>`).join('');
+  $('#stats').innerHTML = items.map(([k, v]) => `<div class="stat"><div class="v">${v}</div><div class="k">${k}</div></div>`).join('');
+  $$('#stats .stat').forEach((el, i) => { el.style.cssText = toneVars(items[i][2]); }); // CSSOM: allowed by the CSP
 }
 
 function dueBadge(p) {
@@ -239,9 +240,11 @@ async function refreshEstimate(base) {
   if (base.length > state.llm.maxRows) { el.textContent = `${base.length} projects in filter; narrow to ${state.llm.maxRows} or fewer to ask AI.`; return; }
   try {
     const e = await api('/api/select/estimate', { method: 'POST', body: { file: state.file, ids: base.map((p) => p.id) } });
-    el.textContent = `Searches the ${e.rows} projects in your filter · ${e.batches} call${e.batches > 1 ? 's' : ''} · ~${Math.round((e.inputTokens + e.outputTokens) / 1000)}k tokens${e.usd != null ? ` · ≈ $${e.usd.toFixed(3)}` : ''}`;
+    el.textContent = `Searches the ${e.rows} projects in your filter · ${e.batches} call${e.batches > 1 ? 's' : ''} · ~${Math.round((e.inputTokens + e.outputTokens) / 1000)}k tokens${e.usd != null ? ` · ≈ $${e.usd.toFixed(3)}` : ''}${budgetText(e.budget)}`;
   } catch { /* estimate is best effort */ }
 }
+
+const budgetText = (b) => (b ? ` · today $${b.spentTodayUsd.toFixed(2)} of $${b.dailyUsd.toFixed(2)} AI budget` : '');
 
 async function runAi() {
   const prompt = $('#aiPrompt').value.trim();
@@ -256,7 +259,7 @@ async function runAi() {
     state.ai = { prompt, matches: new Map(r.matches.map((m) => [m.id, m])), meta: r };
     state.mode = 'ai'; state.sort = 'score'; state.limit = 60;
     $('#sortSelect').value = 'score'; setModeButtons();
-    status.innerHTML = `<b>${r.matches.length}</b> of ${base.length} projects match · ${r.usage.input + r.usage.output} tokens${r.usd != null ? ` · $${r.usd.toFixed(4)}` : ''} · ${esc(r.model)}
+    status.innerHTML = `<b>${r.matches.length}</b> of ${base.length} projects match · ${r.usage.input + r.usage.output} tokens${r.usd != null ? ` · $${r.usd.toFixed(4)}` : ''} · ${esc(r.model)}${esc(budgetText(r.budget))}
       ${r.matches.length ? ' · <button class="link-btn" id="aiSelectAll" type="button">Select all matches</button> · <button class="link-btn" id="aiSelectStrong" type="button">Select strong fits only</button>' : ''}`;
     $('#aiSelectAll')?.addEventListener('click', () => { r.matches.forEach((m) => state.selected.add(m.id)); saveSelection(); update(); toast(`${r.matches.length} projects selected`); });
     $('#aiSelectStrong')?.addEventListener('click', () => { const s = r.matches.filter((m) => m.score === 3); s.forEach((m) => state.selected.add(m.id)); saveSelection(); update(); toast(`${s.length} strong fits selected`); });
@@ -451,4 +454,4 @@ function wire() {
   await loadProjects(list[0]?.name);
   connectLogs();
   refreshRun();
-})().catch((e) => toast(`Failed to load: ${e.message}`));
+})().catch((e) => { toast(`Failed to load: ${e.message}`); $('#heroSub').textContent = `Failed to load: ${e.message}`; });
