@@ -6,7 +6,8 @@
   "type": "module",
   "engines": { "node": ">=23.6" },
   "scripts": {
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "test": "node --test \"test/*.test.mjs\""
   },
   "dependencies": {
     "express": "^5.1.0",

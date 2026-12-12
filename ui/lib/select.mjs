@@ -6,6 +6,11 @@ import { recordRunLine } from './logs.mjs';
 export const MODEL = process.env.UI_LLM_MODEL ?? 'gpt-5-mini';
 // USD per 1M tokens, mirrors config/scraper.config.yaml (estimate only).
 const PRICING = { 'gpt-5-mini': { input: 0.25, output: 2.0 }, 'gpt-5.4-mini': { input: 0.75, output: 4.5 } };
+// Unknown model: the budget still has to count something, so use UI_LLM_PRICE_INPUT/OUTPUT or a deliberately high rate.
+const FALLBACK = { input: Number(process.env.UI_LLM_PRICE_INPUT ?? 5), output: Number(process.env.UI_LLM_PRICE_OUTPUT ?? 20) };
+const rate = () => PRICING[MODEL] ?? FALLBACK;
+/** Cost of a token count at this model's price (fallback rate when unknown, so the daily cap never counts $0). */
+export const costUsd = (input, output) => (input * rate().input + output * rate().output) / 1e6;
 export const MAX_ROWS = Number(process.env.UI_LLM_MAX_ROWS ?? 1500);
 const BATCH = 120;
 const CONCURRENCY = 3;
@@ -46,8 +51,7 @@ export function estimate(projects) {
   const batches = Math.ceil(projects.length / BATCH);
   const inputTokens = Math.ceil(chars / 4) + batches * 260;
   const outputTokens = Math.ceil(projects.length * 6) + batches * 200;
-  const price = PRICING[MODEL];
-  return { rows: projects.length, batches, inputTokens, outputTokens, usd: price ? (inputTokens * price.input + outputTokens * price.output) / 1e6 : null };
+  return { rows: projects.length, batches, inputTokens, outputTokens, usd: PRICING[MODEL] ? costUsd(inputTokens, outputTokens) : null, budgetUsd: costUsd(inputTokens, outputTokens) };
 }
 
 /** @returns {Promise<{matches: {id:number, score:number, reason:string}[], usage: {input:number, output:number}, usd: number|null, model: string}>} */
@@ -88,10 +92,11 @@ export async function selectProjects(need, projects) {
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, batches.length) }, worker));
   } catch (e) {
     recordRunLine(JSON.stringify({ level: 50, time: Date.now(), msg: `LLM selection failed: ${e.message}` }), 'stderr');
-    throw Object.assign(new Error(`LLM call failed: ${e.message}`), { status: 502 });
+    // Batches that finished before the failure were billed: hand their usage back so the caller can book it.
+    // The provider's raw message stays in the server log; the browser gets a generic one.
+    throw Object.assign(new Error('LLM call failed; see the Logs tab for details'), { status: 502, usage });
   }
-  const price = PRICING[MODEL];
-  const usd = price ? (usage.input * price.input + usage.output * price.output) / 1e6 : null;
+  const usd = PRICING[MODEL] ? costUsd(usage.input, usage.output) : null;
   matches.sort((a, b) => b.score - a.score);
   recordRunLine(JSON.stringify({ level: 30, time: Date.now(), msg: 'LLM selection finished', model: MODEL, matched: matches.length, tokens: usage, cost_usd: usd && +usd.toFixed(6), ms: Date.now() - started }), 'stdout');
   return { matches, usage, usd, model: MODEL };

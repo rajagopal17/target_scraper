@@ -69,6 +69,33 @@ npm run ui           # http://127.0.0.1:8095  (UI_PORT to change; bound to local
 - **Logs**: live view of `logs/*.log` plus UI-started runs and AI calls. Filter by level, source, site or text.
   "Start run" defaults to a dry run; a live run asks for confirmation.
 
+### UI security
+
+Each user runs the UI on their own machine. The server assumes other web pages in the same browser are hostile:
+
+- **Host allow-list**: only `127.0.0.1`, `localhost` and `[::1]` (plus `UI_ALLOWED_HOSTS`) are answered, which
+  blocks DNS-rebinding pages from reading data or starting runs.
+- **Same-origin writes**: every POST must be `application/json` from the UI's own origin; simple cross-site
+  POSTs and forms get 415/403.
+- **Security headers**: strict Content-Security-Policy (no inline script or style), `frame-ancestors 'none'`,
+  `nosniff`, `no-referrer`; `X-Powered-By` is off; API responses are `no-store`.
+- **AI budget**: "Ask AI" is capped at `UI_LLM_DAILY_USD` per day (default 2.00), one selection at a time. Spend is
+  kept in `data/ui-llm-spend.json`, so restarts do not reset it. Partial spend from a failed request is counted too.
+- **Network access**: `UI_HOST` other than loopback refuses to start without `UI_TOKEN`. With a token, the UI prints
+  a `/?token=...` link; opening it sets an HttpOnly, SameSite=Strict cookie. Scripts can send
+  `Authorization: Bearer <token>`. Add the name or IP users type in the address bar to `UI_ALLOWED_HOSTS`.
+
+| Variable | Default | What |
+|---|---|---|
+| `UI_PORT` / `UI_HOST` | `8095` / `127.0.0.1` | where the UI listens |
+| `UI_TOKEN` | unset | shared secret, ≥ 24 chars; required when `UI_HOST` is not loopback |
+| `UI_ALLOWED_HOSTS` | unset | extra `host[:port]` names to answer, comma-separated |
+| `UI_LLM_DAILY_USD` | `2` | daily cap for Ask AI spend |
+| `UI_LLM_MODEL` / `UI_LLM_MAX_ROWS` | `gpt-5-mini` / `1500` | model and per-request row cap |
+| `UI_LLM_PRICE_INPUT` / `_OUTPUT` | `5` / `20` | USD per 1M tokens used for the cap when the model has no built-in price |
+
+Tests: `npm --prefix ui test`.
+
 ## Layout
 
 | Path | What |
