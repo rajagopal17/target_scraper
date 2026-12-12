@@ -16,6 +16,16 @@ export interface ProjectFilter {
   sector?: string; q?: string; limit?: number; offset?: number;
 }
 
+export type SelectFilter = Omit<ProjectFilter, 'limit' | 'offset'>;
+export interface SelectRequest { prompt: string; filter?: SelectFilter; ids?: number[] }
+export interface SelectBudget { dailyUsd: number; spent24hUsd: number; remainingUsd: number }
+export interface SelectResult {
+  matches: { id: number; score: 1 | 2 | 3; reason: string; project: Project12 }[];
+  considered: number; usage: { input: number; output: number }; costUsd: number; model: string;
+  budget: SelectBudget; requestId: string;
+}
+export interface SelectEstimate { rows: number; batches: number; inputTokens: number; outputTokens: number; usd: number | null; budget: SelectBudget }
+
 export interface AttentionItem {
   id: number; kind: string; site_id: string | null; ref: string | null; message: string | null;
   created_at: string; resolved_at: string | null;
@@ -71,7 +81,7 @@ export class TargetScraperClient {
     this.f = o.fetchImpl ?? fetch;
   }
 
-  private async req<T>(method: string, path: string, body?: unknown, raw = false): Promise<T> {
+  private async req<T>(method: string, path: string, body?: unknown, raw = false, timeoutMs = this.o.timeoutMs ?? 30_000): Promise<T> {
     const retries = this.o.retries ?? 3;
     const idempotent = method === 'GET' || method === 'HEAD';
     const requestId = newRequestId();
@@ -85,7 +95,7 @@ export class TargetScraperClient {
             ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
           },
           body: body === undefined ? undefined : JSON.stringify(body),
-          signal: AbortSignal.timeout(this.o.timeoutMs ?? 30_000),
+          signal: AbortSignal.timeout(timeoutMs),
           redirect: 'error', // never replay the key to wherever a redirect points
         });
       } catch (e) {
@@ -125,6 +135,12 @@ export class TargetScraperClient {
   listRuns(limit = 20) { return this.req<Record<string, unknown>[]>('GET', `/runs${this.qs({ limit })}`); }
   getRun(id: string) { return this.req<Record<string, unknown>>('GET', `/runs/${encodeURIComponent(id)}`); }
   listProjects(f: ProjectFilter = {}) { return this.req<{ items: Project12[]; total: number }>('GET', `/projects${this.qs(f)}`); }
+  /** "Ask AI": projects matching a free-text need (needs a run-scope key; spends LLM tokens). Not retried on network errors. */
+  selectProjects(r: SelectRequest, { timeoutMs = 200_000 } = {}) {
+    return this.req<SelectResult>('POST', '/projects/select', r, false, timeoutMs);
+  }
+  /** Cost estimate for selectProjects without calling the model (read scope). */
+  estimateSelect(r: Omit<SelectRequest, 'prompt'> & { prompt?: string }) { return this.req<SelectEstimate>('POST', '/projects/select/estimate', r); }
   exportCsv(f: ProjectFilter = {}) { return this.req<string>('GET', `/projects/export${this.qs({ ...f, format: 'csv' })}`, undefined, true); }
   getAttention(resolved = false) { return this.req<AttentionItem[]>('GET', `/attention${this.qs({ resolved })}`); }
   approveSkill(siteId: string, version: number, approvedBy: string, notes?: string) {

@@ -52,6 +52,15 @@ export const ScraperConfigSchema = z.object({
       requestsPerMinute: z.number().int().positive().default(120),
       runsPerHour: z.number().int().positive().default(6),          // POST /runs and /sites/:id/discover
       authFailuresPerMinute: z.number().int().positive().default(20), // per client IP
+      selectsPerHour: z.number().int().positive().default(20),        // POST /projects/select
+    }).default({}),
+    /** POST /projects/select ("Ask AI"): LLM picks projects matching a free-text need. Uses the cheap tier. */
+    select: z.object({
+      enabled: z.boolean().default(true),
+      dailyUsd: z.number().positive().default(2),        // rolling 24 h, all keys together
+      maxRows: z.number().int().positive().max(5000).default(1500),
+      maxConcurrent: z.number().int().positive().default(2), // across keys; one per key
+      timeoutSec: z.number().int().positive().default(180),
     }).default({}),
   }),
   db: z.object({ path: z.string().min(1) }),

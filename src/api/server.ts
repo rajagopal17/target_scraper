@@ -6,7 +6,8 @@ import { z, ZodError } from 'zod';
 import type { App } from '../app.js';
 import { VERSION } from '../app.js';
 import { SiteIdSchema, SiteInputSchema } from '../config/schema.js';
-import { ConflictError, NotFoundError, RunInProgressError, ScraperError, ValidationError } from '../core/errors.js';
+import { ConflictError, LlmGuardError, LlmTransportError, NotFoundError, RunInProgressError, SchemaInvalidError, ScraperError, ValidationError } from '../core/errors.js';
+import { BudgetError, ProjectSelector } from '../select/project-select.js';
 import { normalizeFields } from '../extract/normalize.js';
 import { dedupHash } from '../extract/dedup.js';
 import { validateMandatory } from '../extract/pipeline.js';
@@ -23,9 +24,13 @@ export interface ServerOptions {
 
 /** Routes that start browser work and spend LLM tokens. Everything else that writes is admin. */
 const RUN_ROUTES = new Set([`POST ${PREFIX}/runs`, `POST ${PREFIX}/sites/:id/discover`]);
+/** Spends LLM tokens without browser work: run scope, its own hourly limit and USD cap. */
+const SELECT_ROUTE = `POST ${PREFIX}/projects/select`;
+const ESTIMATE_ROUTE = `POST ${PREFIX}/projects/select/estimate`;
 function requiredScope(method: string, route: string | undefined): Scope {
   if (method === 'GET' || method === 'HEAD') return 'read';
-  return RUN_ROUTES.has(`${method} ${route}`) ? 'run' : 'admin';
+  if (`${method} ${route}` === ESTIMATE_ROUTE) return 'read'; // no LLM call
+  return RUN_ROUTES.has(`${method} ${route}`) || `${method} ${route}` === SELECT_ROUTE ? 'run' : 'admin';
 }
 const REQUEST_ID = /^[A-Za-z0-9._-]{8,64}$/;
 
@@ -72,6 +77,15 @@ const ResolveReview = z.object({
 const By = z.object({ by: person });
 const IdParam = z.object({ id: z.coerce.number().int().positive() });
 const RunsQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).optional() });
+const SelectFilter = ProjectQuery.omit({ limit: true, offset: true, format: true }).strict();
+const SelectBody = z.object({
+  /** What the caller is looking for, in plain language. */
+  prompt: z.string().trim().min(1).max(2000),
+  /** Which projects to consider (same filters as GET /projects; default status=active). */
+  filter: SelectFilter.optional(),
+  /** Optional: only these project ids (still within the filter). */
+  ids: z.array(z.number().int().positive()).max(5000).optional(),
+}).strict();
 const UsageQuery = z.object({ from: isoDate.optional(), to: isoDate.optional(), site: SiteIdSchema.optional() });
 
 export async function buildServer(app: App, opts: ServerOptions = {}): Promise<FastifyInstance> {
@@ -87,6 +101,7 @@ export async function buildServer(app: App, opts: ServerOptions = {}): Promise<F
   const limiter = new RateLimiter(opts.now);
   const resolveHost = opts.resolveHost ?? dnsResolver;
   const who = new WeakMap<FastifyRequest, Principal>();
+  const selector = new ProjectSelector({ llm: app.llm, repo, config: () => app.config });
 
   await f.register(swagger, {
     openapi: {
@@ -120,6 +135,7 @@ export async function buildServer(app: App, opts: ServerOptions = {}): Promise<F
     }
     let wait = limiter.hit(`req:${principal.name}`, limits.requestsPerMinute, 60_000);
     if (!wait && RUN_ROUTES.has(`${req.method} ${req.routeOptions?.url}`)) wait = limiter.hit(`run:${principal.name}`, limits.runsPerHour, 3_600_000);
+    if (!wait && `${req.method} ${req.routeOptions?.url}` === SELECT_ROUTE) wait = limiter.hit(`select:${principal.name}`, limits.selectsPerHour, 3_600_000);
     if (wait) {
       audit.record({ event: 'api_rate_limited', actor: principal.name, details: { path: req.routeOptions?.url ?? url, requestId: req.id } });
       return tooMany(reply, wait, `rate limit reached for key "${principal.name}"`);
@@ -151,6 +167,14 @@ export async function buildServer(app: App, opts: ServerOptions = {}): Promise<F
     const sc = (e as { statusCode?: number }).statusCode;
     if (sc === 413) return err(reply, 413, 'PAYLOAD_TOO_LARGE', 'request body is larger than 256 KB');
     if (sc === 415) return err(reply, 415, 'UNSUPPORTED_MEDIA_TYPE', 'send application/json');
+    if (e instanceof BudgetError) return err(reply, 429, e.code, e.message);
+    if (e instanceof ScraperError && e.code === 'SELECT_DISABLED') return err(reply, 503, e.code, e.message);
+    if (e instanceof LlmTransportError || e instanceof SchemaInvalidError || e instanceof LlmGuardError) {
+      app.logger.error({ err: e.message, code: e.code }, 'llm error in api call');
+      return err(reply, 502, 'LLM_ERROR', 'the language model call failed; see the server logs');
+    }
+    if ((e as Error).name === 'TimeoutError') return err(reply, 504, 'TIMEOUT', 'the request took too long and was stopped');
+    if ((e as Error).name === 'AbortError') return err(reply, 499, 'CANCELLED', 'the request was cancelled');
     if (e instanceof ScraperError) return err(reply, 500, e.code, e.message);
     app.logger.error({ err: (e as Error).message }, 'api error');
     return err(reply, 500, 'INTERNAL', 'internal error');
@@ -259,6 +283,25 @@ export async function buildServer(app: App, opts: ServerOptions = {}): Promise<F
 
   // ---- projects ----
   f.get(`${PREFIX}/projects`, async (req) => repo.queryProjects(parse(ProjectQuery, req.query)));
+  // ---- Ask AI: LLM selection of projects for a free-text need ----
+  f.post(`${PREFIX}/projects/select/estimate`, async (req) => {
+    const body = parse(SelectBody.extend({ prompt: z.string().max(2000).optional() }), req.body);
+    const rows = selector.candidates(body.filter ?? {}, body.ids);
+    return { ...selector.estimate(rows), budget: selector.budget() };
+  });
+  f.post(`${PREFIX}/projects/select`, async (req) => {
+    const body = parse(SelectBody, req.body);
+    const rows = selector.candidates(body.filter ?? {}, body.ids);
+    // Stop paying for batches nobody will read when the caller hangs up.
+    const gone = new AbortController();
+    const onClose = () => gone.abort(Object.assign(new Error('client disconnected'), { name: 'AbortError' }));
+    req.raw.socket?.once('close', onClose);
+    try {
+      const result = await selector.select(body.prompt, rows, { caller: who.get(req)!.name, requestId: req.id, signal: gone.signal });
+      return { ...result, requestId: req.id };
+    } finally { req.raw.socket?.off('close', onClose); }
+  });
+
   f.get(`${PREFIX}/projects/export`, async (req, reply) => {
     const q = parse(ProjectQuery, req.query);
     reply.header('content-disposition', 'attachment; filename="projects.csv"');

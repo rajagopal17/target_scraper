@@ -32,8 +32,8 @@ SCRAPER_API_KEYS=reporting:read:<key1>;pipeline:run:<key2>
 
 | Scope | Can call |
 |---|---|
-| `read` | every `GET`: projects, CSV export, runs, sites, skills, review, attention, usage |
-| `run` | `read` + `POST /runs` and `POST /sites/:id/discover` (these use the browser and LLM tokens) |
+| `read` | every `GET`: projects, CSV export, runs, sites, skills, review, attention, usage; `POST /projects/select/estimate` |
+| `run` | `read` + `POST /runs`, `POST /sites/:id/discover` and `POST /projects/select` (these spend LLM tokens) |
 | `admin` | everything: sites, skill approve/reject, review/attention resolve. `SCRAPER_API_KEY` is this key, named `admin` |
 
 **2. Call it.** Send the key in `x-api-key`. Optionally send your own `x-request-id` (8–64 of `A-Z a-z 0-9 . _ -`);
@@ -53,6 +53,27 @@ const { runId } = await new TargetScraperClient({ baseUrl: 'http://127.0.0.1:808
   .runNow({ siteIds: ['ungm'] });                       // 202; poll with waitForRun(runId)
 ```
 
+**Ask AI** (`POST /projects/select`, run scope): the LLM picks the projects that fit a plain-language need, from
+the projects matching `filter` (same fields as `GET /projects`, default `status=active`), optionally narrowed to
+`ids`. Check the cost first with `POST /projects/select/estimate` (read scope, no model call).
+
+```powershell
+curl -H "x-api-key: <key2>" -H "content-type: application/json" `
+  --data '{"prompt":"M&E work on maternal health, outside the US","filter":{"deadline_from":"2026-12-20"}}' `
+  http://127.0.0.1:8085/api/v1/projects/select
+```
+```json
+{ "matches": [{ "id": 412, "score": 3, "reason": "…", "project": { "project_name": "…", "related_url": "…" } }],
+  "considered": 640, "usage": { "input": 48210, "output": 1830 }, "costUsd": 0.0444, "model": "gpt-5.4-mini",
+  "budget": { "dailyUsd": 2, "spent24hUsd": 0.31, "remainingUsd": 1.69 }, "requestId": "…" }
+```
+
+`score`: 3 strong fit, 2 good, 1 partial; sorted best first. In the TS client: `api.selectProjects({ prompt, filter })`
+and `api.estimateSelect({ filter })`. Limits (`api.select` in `config/scraper.config.yaml`): rolling 24 h cap of
+**$2 across all keys** (checked before any call, from the logged costs), at most 1,500 projects per request,
+20 selections/hour per key, one at a time per key and 2 across keys, 180 s timeout. Every call is logged to
+`GET /usage` as `site_id: api`, `purpose: project_select`.
+
 Python (standard library only):
 
 ```python
@@ -67,6 +88,9 @@ with urllib.request.urlopen(req, timeout=30) as r:
 
 - **Scoped keys**: a `read` key gets 403 on writes. The audit log records the key's *name* as the actor; a name in
   the body (`by`, `approvedBy`) is kept only as `onBehalfOf`. Every call, failed sign-in and rate-limit hit is audited.
+- **Ask AI** only sends real project rows the server reads itself (scraped text flattened, truncated and marked as
+  data, never instructions), keeps only ids it sent, refuses to run when the model has no configured price (so the
+  cap cannot be bypassed), and stops the remaining batches when the caller disconnects.
 - **Strong keys only**: the server refuses to start with a key shorter than 32 characters or one that looks like a
   placeholder; `docker compose` refuses to start without `SCRAPER_API_KEY`. Keys are compared in constant time.
 - **Rate limits** (`api.rateLimit` in `config/scraper.config.yaml`): 120 requests/min per key, 6 run starts/hour per
@@ -84,7 +108,8 @@ with urllib.request.urlopen(req, timeout=30) as r:
   `Retry-After`), never re-sends a write after a network error, does not follow redirects.
 
 Errors are always `{"error": {"code", "message"}}`: `UNAUTHORIZED` 401, `FORBIDDEN` 403, `NOT_FOUND` 404,
-`RUN_IN_PROGRESS`/`CONFLICT` 409, `VALIDATION` 400, `PAYLOAD_TOO_LARGE` 413, `RATE_LIMITED` 429, `INTERNAL` 500.
+`RUN_IN_PROGRESS`/`CONFLICT` 409, `VALIDATION` 400, `PAYLOAD_TOO_LARGE` 413, `RATE_LIMITED` and
+`SELECT_BUDGET_EXCEEDED` 429, `INTERNAL` 500, `LLM_ERROR` 502, `SELECT_DISABLED` 503, `TIMEOUT` 504.
 
 Offline test suite (zero network, zero tokens, real Chromium for the fetcher tests):
 
