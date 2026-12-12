@@ -2,7 +2,8 @@ timezone: Asia/Kolkata
 schedule: "0 6 * * *"            # cron, in timezone above
 api:
   port: 8085
-  apiKeyEnv: SCRAPER_API_KEY
+  apiKeyEnv: SCRAPER_API_KEY        # admin key; scoped keys for other programs: SCRAPER_API_KEYS (see README)
+  rateLimit: { requestsPerMinute: 120, runsPerHour: 6, authFailuresPerMinute: 20 }
 db:
   path: data/projects.db
 contextFile: extractor_context.md

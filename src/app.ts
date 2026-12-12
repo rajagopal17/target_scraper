@@ -37,6 +37,8 @@ export interface App {
   orchestrator: Orchestrator;
   fetcherHealthy: () => Promise<boolean>;
   apiKey: string;
+  /** Scoped keys for other programs: `name:scope:key;...` (SCRAPER_API_KEYS). */
+  extraApiKeys: string;
   close(): void;
 }
 
@@ -56,6 +58,7 @@ export interface AppOverrides {
   configLoader?: () => ScraperConfig;
   today?: () => string;
   apiKey?: string;
+  extraApiKeys?: string;
   seedSites?: boolean;
   /** Sites to seed instead of config/sites.yaml. */
   sites?: SiteInput[];
@@ -96,8 +99,9 @@ export function createApp(o: AppOverrides = {}): App {
     today: o.today,
   });
   const apiKey = o.apiKey ?? process.env[config.api.apiKeyEnv] ?? '';
+  const extraApiKeys = o.extraApiKeys ?? process.env.SCRAPER_API_KEYS ?? '';
   return {
-    config, db, repo, store, audit, logger, llm, orchestrator, apiKey,
+    config, db, repo, store, audit, logger, llm, orchestrator, apiKey, extraApiKeys,
     fetcherHealthy: () => fetcherFactory(config).healthy(),
     close: () => db.close(),
   };

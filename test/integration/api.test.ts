@@ -11,7 +11,7 @@ let closers: (() => Promise<unknown>)[] = [];
 afterEach(async () => { for (const c of closers) await c(); closers = []; });
 
 async function server(app: TestApp) {
-  const f = await buildServer(app);
+  const f = await buildServer(app, { resolveHost: async () => ['93.184.216.34'] }); // public address; no real DNS in tests
   closers.push(() => f.close());
   return f;
 }
@@ -136,7 +136,9 @@ describe('REST API contract (F16)', () => {
     const usage = (await f.inject({ method: 'GET', url: '/api/v1/usage?site=adb_cms', headers: H })).json();
     expect(usage.totals.calls).toBeGreaterThan(0);
     const audit = app.repo.listAudit().filter((a) => a.event === 'api_call');
-    expect(audit.some((a) => a.actor === 'raja')).toBe(true);
+    // The key decides the actor; the name sent in the body is kept as onBehalfOf.
+    expect(audit.every((a) => a.actor === 'admin')).toBe(true);
+    expect(JSON.stringify(audit)).toContain('raja');
     expect(JSON.stringify(audit)).not.toContain('test-key');
   });
 
