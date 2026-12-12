@@ -7,7 +7,9 @@ api:
   # POST /api/v1/projects/select ("Ask AI" for API callers). dailyUsd is a rolling 24 h cap across all keys.
   select: { enabled: true, dailyUsd: 2, maxRows: 1500, maxConcurrent: 2, timeoutSec: 180 }
 db:
-  path: data/projects.db
+  urlEnv: DATABASE_URL   # Postgres URL comes from this env var (set in .env / docker-compose)
+  schema: public
+dataDir: data
 contextFile: extractor_context.md
 llm:
   # Pinned 2026-12-12 (gpt-5-mini was retired by OpenAI: 404 "deprecated"). Change here only; no code change needed.

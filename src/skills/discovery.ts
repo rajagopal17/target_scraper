@@ -260,8 +260,8 @@ Decide whether the current page already IS that listing (a list of multiple oppo
       report.fixtures_saved = [];
     }
     report.tokens = budget.tokens();
-    report.cost_usd = Math.round(this.d.repo.runTokenTotals(runId, site.id).cost * 1e6) / 1e6;
-    const version = this.d.store.saveDraft(site.id, skill, 'discovery', report);
+    report.cost_usd = Math.round((await this.d.repo.runTokenTotals(runId, site.id)).cost * 1e6) / 1e6;
+    const version = await this.d.store.saveDraft(site.id, skill, 'discovery', report);
     return { status: 'drafted', version, report };
   }
 

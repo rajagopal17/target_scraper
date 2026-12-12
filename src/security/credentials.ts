@@ -17,7 +17,7 @@ export class EnvCredentialProvider implements CredentialProvider {
     const prefix = `CRED_${ref}_`;
     const username = this.env[`${prefix}USERNAME`];
     const password = this.env[`${prefix}PASSWORD`];
-    this.audit?.record({ event: 'credential_read', siteId: ctx.siteId, runId: ctx.runId, details: { ref, found: !!(username && password) } });
+    await this.audit?.record({ event: 'credential_read', siteId: ctx.siteId, runId: ctx.runId, details: { ref, found: !!(username && password) } });
     if (!username || !password) throw new CredentialMissingError(ref);
     const extra: Record<string, string> = {};
     for (const [k, v] of Object.entries(this.env)) {

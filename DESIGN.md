@@ -8,7 +8,7 @@
 
 ## 1. Purpose
 
-A periodically-run microservice that visits a configured list of procurement / funding websites **one at a time**, finds **projects an NGO could bid on** that are **not yet expired on the run date**, keeps only those that match the extraction context (non-capital-intensive work), and stores them in **SQLite** in a fixed 12-column format with **per-site dedup**.
+A periodically-run microservice that visits a configured list of procurement / funding websites **one at a time**, finds **projects an NGO could bid on** that are **not yet expired on the run date**, keeps only those that match the extraction context (non-capital-intensive work), and stores them in **Postgres** (originally SQLite) in a fixed 12-column format with **per-site dedup**.
 
 For every website, the first run performs an AI-driven **discovery** that produces a versioned **skill file** (a deterministic scraping recipe). After a human approves it, later runs execute the skill file with minimal LLM use, which reduces token cost and errors.
 
@@ -83,7 +83,7 @@ The context file is read at runtime, so it can change without code changes. Its 
                  │        │                                         ▼                            │
                  │        │            Normalizer → Validator → ExpiryFilter → Deduper           │
                  │        │                                         ▼                            │
-                 │        └──────────── Repository (SQLite, better-sqlite3) ◄─────────────────────┤
+                 │        └──────────── Repository (Postgres, node-pg)      ◄─────────────────────┤
                  │                                                                                │
                  │  Cross-cutting: BudgetGuard · CredentialProvider · SessionStore · AuditLogger │
                  └────────────────────────────────────────────────────────────────────────────────┘

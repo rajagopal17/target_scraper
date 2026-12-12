@@ -7,14 +7,14 @@ import type { ScraperConfig, SiteInput } from './config/schema.js';
 import { PlaywrightFetcher } from './browser/fetcher.js';
 import type { Fetcher } from './browser/types.js';
 import { Orchestrator } from './core/orchestrator.js';
-import { openDb, runMigrations, type DB } from './db/db.js';
+import { dropSchema, openDb, runMigrations, type DB } from './db/db.js';
 import { Repository } from './db/repository.js';
 import { createLlm } from './llm/index.js';
 import type { LlmProvider, ModelTransport } from './llm/types.js';
 import { AuditLogger } from './log/audit.js';
 import { createLogger, type Logger } from './log/logger.js';
 import { createCredentialProvider, SecretRegistry, type CredentialProvider } from './security/credentials.js';
-import { FileSessionStore, type SessionStore } from './security/session-store.js';
+import { PgSessionStore, type SessionStore } from './security/session-store.js';
 import { SkillStore } from './skills/store.js';
 
 export const VERSION: string = (() => {
@@ -39,12 +39,17 @@ export interface App {
   apiKey: string;
   /** Scoped keys for other programs: `name:scope:key;...` (SCRAPER_API_KEYS). */
   extraApiKeys: string;
-  close(): void;
+  close(): Promise<void>;
 }
 
 export interface AppOverrides {
   config?: ScraperConfig;
-  dbPath?: string;
+  /** Postgres URL (default: the env var named by config.db.urlEnv). */
+  databaseUrl?: string;
+  /** Postgres schema (default config.db.schema). Tests pass a throwaway one. */
+  dbSchema?: string;
+  /** Drop dbSchema on close (tests only; never public). */
+  dropSchemaOnClose?: boolean;
   logger?: Logger;
   llm?: LlmProvider;
   fetcherFactory?: (config: ScraperConfig) => Fetcher;
@@ -52,7 +57,7 @@ export interface AppOverrides {
   sessionStore?: SessionStore;
   skillsDir?: string;
   fixturesRoot?: string;
-  /** Root for downloaded feed files (default: the db's folder, i.e. data/). */
+  /** Root for downloaded feed files (default: config.dataDir). */
   dataDir?: string;
   contextLoader?: (config: ScraperConfig) => ExtractionContext;
   configLoader?: () => ScraperConfig;
@@ -67,18 +72,23 @@ export interface AppOverrides {
 }
 
 /** Wires every component. Used by the server, the CLI and integration tests. */
-export function createApp(o: AppOverrides = {}): App {
+export async function createApp(o: AppOverrides = {}): Promise<App> {
   const configLoader = o.configLoader ?? (() => loadConfig());
   const config = o.config ?? configLoader();
   const logger = o.logger ?? createLogger({ logDir: resolvePath('logs') });
   const contextLoader = o.contextLoader ?? ((c: ScraperConfig) => loadContext(resolvePath(c.contextFile)));
   contextLoader(config); // fail boot on a bad context (the format is a contract)
 
-  const db = openDb(o.dbPath ?? resolvePath(config.db.path));
-  runMigrations(db);
-  const repo = new Repository(db);
+  const db = await openDb(o.databaseUrl ?? process.env[config.db.urlEnv] ?? '', { schema: o.dbSchema ?? config.db.schema, max: config.db.poolMax });
+  try {
+    await runMigrations(db);
+  } catch (e) {
+    await db.close();
+    throw e;
+  }
+  const repo = Repository.fromDb(db);
   if (o.seedSites !== false) {
-    for (const s of o.sites ?? loadSites()) if (repo.seedSite(s)) logger.info({ siteId: s.id }, 'seeded site');
+    for (const s of o.sites ?? loadSites()) if (await repo.seedSite(s)) logger.info({ siteId: s.id }, 'seeded site');
   }
   const audit = new AuditLogger(repo);
   const secrets = new SecretRegistry();
@@ -90,12 +100,12 @@ export function createApp(o: AppOverrides = {}): App {
   const orchestrator = new Orchestrator({
     repo, store, llm, audit, logger, secrets,
     credentials: o.credentials ?? createCredentialProvider(audit),
-    sessionStore: o.sessionStore ?? new FileSessionStore(resolvePath('data/sessions')),
+    sessionStore: o.sessionStore ?? new PgSessionStore(repo),
     loadConfig: o.config && !o.configLoader ? () => o.config! : configLoader,
     loadContext: contextLoader,
     fetcherFactory,
     fixturesRoot: o.fixturesRoot ?? resolvePath(process.env.FIXTURES_DIR ?? 'test/fixtures'),
-    dataDir: o.dataDir ?? path.dirname(resolvePath(config.db.path)),
+    dataDir: o.dataDir ?? resolvePath(config.dataDir),
     today: o.today,
   });
   const apiKey = o.apiKey ?? process.env[config.api.apiKeyEnv] ?? '';
@@ -103,6 +113,9 @@ export function createApp(o: AppOverrides = {}): App {
   return {
     config, db, repo, store, audit, logger, llm, orchestrator, apiKey, extraApiKeys,
     fetcherHealthy: () => fetcherFactory(config).healthy(),
-    close: () => db.close(),
+    close: async () => {
+      if (o.dropSchemaOnClose) await dropSchema(db).catch(() => undefined);
+      await db.close();
+    },
   };
 }

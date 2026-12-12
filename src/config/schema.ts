@@ -63,7 +63,14 @@ export const ScraperConfigSchema = z.object({
       timeoutSec: z.number().int().positive().default(180),
     }).default({}),
   }),
-  db: z.object({ path: z.string().min(1) }),
+  db: z.object({
+    /** Env var holding the Postgres URL (postgres://user:password@host:5432/db). The URL itself never goes in YAML. */
+    urlEnv: z.string().min(1).default('DATABASE_URL'),
+    schema: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/).default('public'),
+    poolMax: z.number().int().min(1).max(50).default(10),
+  }).default({}),
+  /** Folder for downloaded feed files and the UI's spend file (not the database any more). */
+  dataDir: z.string().min(1).default('data'),
   contextFile: z.string().min(1),
   llm: z.object({
     cheap: TierSchema,

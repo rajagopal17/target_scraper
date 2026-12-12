@@ -205,19 +205,19 @@ export async function runGrantsGovFeed(deps: FeedDeps, input: FeedInput): Promis
     const invalid = validateMandatory(fields);
     if (invalid) {
       counts.review++;
-      if (!dryRun) repo.addReview({ runId, siteId: site.id, url: fields.related_url, reason: 'missing_mandatory', payload: { detail: invalid, fields } });
+      if (!dryRun) await repo.addReview({ runId, siteId: site.id, url: fields.related_url, reason: 'missing_mandatory', payload: { detail: invalid, fields } });
       continue;
     }
     const hash = dedupHash(site.id, fields.project_name!, fields.related_url!);
     if (fields.deadline && fields.deadline < today) {
       counts.expired++;
-      if (!dryRun) repo.expireProject(hash);
+      if (!dryRun) await repo.expireProject(hash);
       continue;
     }
     const record = { ...fields, project_name: fields.project_name!, related_url: fields.related_url!, dedup_hash: hash };
     const outcome = dryRun
-      ? (repo.isKnown(site.id, hash) ? 'unchanged' : 'new')
-      : repo.upsertProject(record, { runId, siteId: site.id });
+      ? (await repo.isKnown(site.id, hash) ? 'unchanged' : 'new')
+      : await repo.upsertProject(record, { runId, siteId: site.id });
     counts[outcome]++;
   }
   logger.info({ siteId: site.id, counts }, 'grants.gov CSV imported');

@@ -1,19 +1,47 @@
 # target_scraper
 
 Microservice that visits procurement/funding sites one at a time, keeps non-capital-intensive opportunities that are
-not yet expired, and stores them in SQLite in the fixed 12-column format. The first run on a site uses an LLM to
+not yet expired, and stores them in Postgres in the fixed 12-column format. The first run on a site uses an LLM to
 **discover** a versioned skill file (scraping recipe). A human **approves** it, and later runs then execute it
 deterministically with little LLM use. See [DESIGN.md](DESIGN.md) and [SPEC.md](SPEC.md).
 
 ## Run with Docker
 
 ```powershell
-Copy-Item .env.example .env   # then set SCRAPER_API_KEY, OPENAI_API_KEY (and SESSION_KEY for login sites)
-docker compose up -d --build
+Copy-Item .env.example .env   # then set SCRAPER_API_KEY, POSTGRES_PASSWORD, OPENAI_API_KEY (and SESSION_KEY for login sites)
+docker compose up -d --build  # starts postgres first, then the scraper once postgres is healthy
 curl http://localhost:8085/api/v1/health
 ```
 
-Volumes: `./data` (SQLite + encrypted sessions), `./skills` (skill YAML), `./logs`, `./test/fixtures` (recordings).
+Volumes: `pgdata` (named volume, the Postgres data), `./data` (downloaded feed files), `./skills` (skill YAML),
+`./logs`, `./test/fixtures` (recordings).
+
+### Database (Postgres)
+
+All scraper data lives in Postgres 16, run by the `postgres` service in `docker-compose.yml`: projects, runs, the
+skill version index (the YAML stays as files under `./skills`, checked by sha256), review queue, attention items,
+LLM usage, audit log and the encrypted login sessions (`sessions` table, same AES-256-GCM blob as before, so
+`SESSION_KEY` is unchanged). The scraper connects with `DATABASE_URL`, which compose builds from `POSTGRES_PASSWORD`.
+Postgres has no host port by default; to use `psql` from the host, uncomment the `ports` block of the service, or run
+`docker exec -it target_scraper_pg psql -U scraper -d target_scraper`. Migrations in `src/db/migrations` run at boot.
+
+Backup and restore:
+
+```powershell
+docker exec target_scraper_pg pg_dump -U scraper -Fc target_scraper > backup.dump
+docker exec -i target_scraper_pg pg_restore -U scraper -d target_scraper --clean < backup.dump
+```
+
+**Moving from the old SQLite file** (`data/projects.db`, once): stop the scraper, start Postgres, copy, start again.
+The copy runs in one transaction, keeps ids, checks row counts per table and moves `data/sessions/*.bin` into the
+`sessions` table. It refuses a Postgres that already holds data, and only reads the SQLite file.
+
+```powershell
+docker compose stop scraper
+docker compose up -d postgres
+docker compose run --rm --no-deps scraper node dist/cli.js migrate-sqlite   # --file <path> for another file
+docker compose up -d scraper
+```
 API docs: `http://localhost:8085/api/v1/docs`. Every route except `/health` and `/docs` needs header `x-api-key`.
 
 ## Calling the API from another program
@@ -111,7 +139,8 @@ Errors are always `{"error": {"code", "message"}}`: `UNAUTHORIZED` 401, `FORBIDD
 `RUN_IN_PROGRESS`/`CONFLICT` 409, `VALIDATION` 400, `PAYLOAD_TOO_LARGE` 413, `RATE_LIMITED` and
 `SELECT_BUDGET_EXCEEDED` 429, `INTERNAL` 500, `LLM_ERROR` 502, `SELECT_DISABLED` 503, `TIMEOUT` 504.
 
-Offline test suite (zero network, zero tokens, real Chromium for the fetcher tests):
+Offline test suite (zero network, zero tokens, real Chromium for the fetcher tests). It starts a throwaway Postgres
+(`postgres-test`, data in RAM) and gives every test app its own schema, dropped afterwards:
 
 ```powershell
 docker compose --profile test run --rm test
@@ -126,7 +155,7 @@ docker compose --profile test run --rm test
 5. Commit the fixtures saved under `test/fixtures/<id>/`.
 
 CLI inside the container: `docker compose exec scraper node dist/cli.js discover --site adb_cms`
-(`run [--site id] [--dry-run]`, `record --site id`, `migrate`, `import-skill --site id --file recipe.yaml` to save a hand-edited recipe as a new draft for approval).
+(`run [--site id] [--dry-run]`, `record --site id`, `migrate`, `migrate-sqlite`, `import-skill --site id --file recipe.yaml` to save a hand-edited recipe as a new draft for approval).
 
 ## CSV feed sites (`kind: csv_feed`, e.g. `grants_gov`)
 
@@ -199,7 +228,7 @@ Tests: `npm --prefix ui test`.
 | `src/config` | YAML + zod config, sites, extraction-context loader (F1) |
 | `src/log` | pino logger with redaction, audit logger (F2) |
 | `src/security` | env credential provider, AES-256-GCM session store (F3) |
-| `src/db` | SQLite schema/migrations, repository (F4) |
+| `src/db` | Postgres pool, schema/migrations, repository (F4), one-time `migrate-sqlite` copier |
 | `src/llm` | provider adapter: OpenAI structured outputs, repair, retries, record/replay (F5) |
 | `src/core` | budget guard (F6), orchestrator + scheduler (F15), errors, types |
 | `src/browser` | Playwright fetcher, politeness, robots.txt, challenge detection (F7) |
@@ -211,6 +240,10 @@ Tests: `npm --prefix ui test`.
 
 ## Deviations from SPEC (deliberate)
 
+- **Postgres instead of SQLite (F4)**: data, including encrypted login sessions, is in Postgres so the scraper can be
+  shared, backed up with standard tools and reached by other services. The schema keeps SQLite's value formats (ISO
+  text timestamps, 0/1 flags) so API output and CSV exports are unchanged. The run lock, project upserts and skill
+  version numbers are safe across processes (row locks and advisory locks). See "Database (Postgres)" above.
 - **LLM secret guard**: SPEC says reject any prompt matching `/password|passwd|cookie/i`. Almost every page has a
   cookie banner or a "Forgot password?" link, so that rule would block every call. The guard instead rejects
   key/value-shaped secrets (`password: …`, `Cookie: sid=…`) and any credential value loaded in this process.

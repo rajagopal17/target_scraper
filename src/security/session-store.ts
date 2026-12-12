@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ConfigError } from '../core/errors.js';
+import type { Repository } from '../db/repository.js';
 
 /** Playwright storageState shape (opaque here). */
 export type StorageState = { cookies: unknown[]; origins: unknown[] };
@@ -39,6 +40,33 @@ export function decrypt(blob: Buffer, key: Buffer): Buffer {
   return Buffer.concat([d.update(blob.subarray(IV_LEN + TAG_LEN)), d.final()]);
 }
 
+/** Sessions in the `sessions` table: the same encrypted blob the file store wrote, so the key and format are unchanged. */
+export class PgSessionStore implements SessionStore {
+  constructor(private readonly repo: Repository, private readonly keyB64: string | undefined = process.env.SESSION_KEY) {}
+
+  async load(siteId: string): Promise<StorageState | null> {
+    const key = parseKey(this.keyB64);
+    const blob = await this.repo.getSessionBlob(siteId);
+    if (!blob) return null;
+    try {
+      return JSON.parse(decrypt(blob, key).toString('utf8')) as StorageState;
+    } catch {
+      await this.clear(siteId); // tampered / wrong key → drop it; caller re-logs in
+      return null;
+    }
+  }
+
+  async save(siteId: string, state: StorageState): Promise<void> {
+    const key = parseKey(this.keyB64);
+    await this.repo.putSessionBlob(siteId, encrypt(Buffer.from(JSON.stringify(state), 'utf8'), key));
+  }
+
+  async clear(siteId: string): Promise<void> {
+    await this.repo.deleteSessionBlob(siteId);
+  }
+}
+
+/** The pre-Postgres store (data/sessions/<site>.bin). Kept for `migrate-sqlite`, which copies these blobs into Postgres. */
 export class FileSessionStore implements SessionStore {
   constructor(private readonly dir: string, private readonly keyB64: string | undefined = process.env.SESSION_KEY) {}
 

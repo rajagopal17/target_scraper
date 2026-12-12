@@ -10,18 +10,18 @@ import { fixture, makeTestApp } from '../helpers/app.js';
 const base = () => parseSkillYaml(fixture('adb_cms/skill.yaml'));
 
 describe('skill schema (F9)', () => {
-  it('parses the synthetic skill files', () => {
+  it('parses the synthetic skill files', async () => {
     expect(base().listing.item_selector).toBe('table.results tbody tr');
     expect(parseSkillYaml(fixture('unwomen_pi/skill.yaml')).attachments.enabled).toBe(true);
   });
 
-  it('rejects unknown placeholders', () => {
+  it('rejects unknown placeholders', async () => {
     const s = base();
     s.navigation[0].url = 'https://x.org/{{env.HOME}}';
     expect(() => validateSkill(s)).toThrow(/unknown placeholder/);
   });
 
-  it('accepts credential placeholders but rejects credential literals', () => {
+  it('accepts credential placeholders but rejects credential literals', async () => {
     const s = {
       ...base(),
       auth: { type: 'form', login_url: 'https://x.org/login', success_check: { selector: 'a.logout' },
@@ -32,22 +32,22 @@ describe('skill schema (F9)', () => {
     expect(() => validateSkill(s, { credentialValues: ['real-pass-123'] })).toThrow(ValidationError);
   });
 
-  it('requires complete form auth', () => {
+  it('requires complete form auth', async () => {
     expect(() => validateSkill({ ...base(), auth: { type: 'form' } })).toThrow(/form auth/);
   });
 
-  it('renders templates', () => {
+  it('renders templates', async () => {
     expect(renderTemplate('/list?d={{today}}&p={{page}}', { today: '2026-12-01', page: 3 })).toBe('/list?d=2026-12-01&p=3');
   });
 
-  it('mini JSONPath', () => {
+  it('mini JSONPath', async () => {
     const data = { data: { rows: [{ t: 'a', l: [{ h: '/1' }] }, { t: 'b', l: [{ h: '/2' }] }] } };
     expect(jsonPath(data, '$.data.rows[*]')).toHaveLength(2);
     expect(jsonPath(data, "$['data'].rows[1].l[0].h")).toEqual(['/2']);
     expect(jsonPath(data, '$.nope[*]')).toEqual([]);
   });
 
-  it('classifies drift: auth > navigation > selector', () => {
+  it('classifies drift: auth > navigation > selector', async () => {
     expect(classifyDrift([{ kind: 'selector', detail: '' }, { kind: 'auth', detail: '' }])).toBe('auth');
     expect(classifyDrift([{ kind: 'selector', detail: '' }, { kind: 'navigation', detail: '' }])).toBe('navigation');
     expect(classifyDrift([{ kind: 'selector', detail: '' }])).toBe('selector');
@@ -56,46 +56,46 @@ describe('skill schema (F9)', () => {
 });
 
 describe('skill store (F9)', () => {
-  it('versions are monotonic and only one version is approved', () => {
-    const app = makeTestApp();
-    const v1 = app.store.saveDraft('adb_cms', base(), 'manual', null);
-    const v2 = app.store.saveDraft('adb_cms', base(), 'manual', null);
+  it('versions are monotonic and only one version is approved', async () => {
+    const app = await makeTestApp();
+    const v1 = await app.store.saveDraft('adb_cms', base(), 'manual', null);
+    const v2 = await app.store.saveDraft('adb_cms', base(), 'manual', null);
     expect([v1, v2]).toEqual([1, 2]);
-    expect(app.repo.getSite('adb_cms')!.status).toBe('needs_approval');
-    app.store.approve('adb_cms', v1, 'alice');
-    app.store.approve('adb_cms', v2, 'bob');
-    const rows = app.store.list('adb_cms');
+    expect((await app.repo.getSite('adb_cms'))!.status).toBe('needs_approval');
+    await app.store.approve('adb_cms', v1, 'alice');
+    await app.store.approve('adb_cms', v2, 'bob');
+    const rows = await app.store.list('adb_cms');
     expect(rows.filter((r) => r.status === 'approved').map((r) => r.version)).toEqual([2]);
     expect(rows.find((r) => r.version === 1)!.status).toBe('retired');
-    expect(app.repo.getSite('adb_cms')!.status).toBe('ready');
-    expect(app.store.saveDraft('adb_cms', base(), 'manual', null)).toBe(3);
-    const audit = app.repo.listAudit().map((a) => a.event);
+    expect((await app.repo.getSite('adb_cms'))!.status).toBe('ready');
+    expect(await app.store.saveDraft('adb_cms', base(), 'manual', null)).toBe(3);
+    const audit = (await app.repo.listAudit()).map((a) => a.event);
     expect(audit).toContain('skill_approved');
     expect(audit).toContain('skill_retired');
   });
 
-  it('approving resolves its skill_awaiting_approval item', () => {
-    const app = makeTestApp();
-    const v = app.store.saveDraft('adb_cms', base(), 'discovery', { counts: {} });
-    expect(app.repo.listAttention().filter((a) => a.kind === 'skill_awaiting_approval')).toHaveLength(1);
-    app.store.approve('adb_cms', v, 'alice');
-    expect(app.repo.listAttention()).toHaveLength(0);
+  it('approving resolves its skill_awaiting_approval item', async () => {
+    const app = await makeTestApp();
+    const v = await app.store.saveDraft('adb_cms', base(), 'discovery', { counts: {} });
+    expect((await app.repo.listAttention()).filter((a) => a.kind === 'skill_awaiting_approval')).toHaveLength(1);
+    await app.store.approve('adb_cms', v, 'alice');
+    expect(await app.repo.listAttention()).toHaveLength(0);
   });
 
-  it('refuses a tampered file and raises an attention item', () => {
-    const app = makeTestApp();
-    const v = app.store.saveDraft('adb_cms', base(), 'manual', null);
-    app.store.approve('adb_cms', v, 'alice');
+  it('refuses a tampered file and raises an attention item', async () => {
+    const app = await makeTestApp();
+    const v = await app.store.saveDraft('adb_cms', base(), 'manual', null);
+    await app.store.approve('adb_cms', v, 'alice');
     appendFileSync(path.join(app.tmp, 'skills', 'adb_cms', `v${v}.yaml`), '\n# edited by hand\n');
-    expect(() => app.store.latestApproved('adb_cms')).toThrow(SkillIntegrityError);
-    expect(app.repo.listAttention().map((a) => a.kind)).toContain('skill_integrity');
+    await expect(app.store.latestApproved('adb_cms')).rejects.toBeInstanceOf(SkillIntegrityError);
+    expect((await app.repo.listAttention()).map((a) => a.kind)).toContain('skill_integrity');
   });
 
-  it('diff is a unified YAML diff', () => {
-    const app = makeTestApp();
-    app.store.saveDraft('adb_cms', base(), 'manual', null);
-    app.store.saveDraft('adb_cms', { ...base(), notes: 'changed' }, 'manual', null);
-    const d = app.store.diff('adb_cms', 1, 2);
+  it('diff is a unified YAML diff', async () => {
+    const app = await makeTestApp();
+    await app.store.saveDraft('adb_cms', base(), 'manual', null);
+    await app.store.saveDraft('adb_cms', { ...base(), notes: 'changed' }, 'manual', null);
+    const d = await app.store.diff('adb_cms', 1, 2);
     expect(d).toMatch(/^-notes: synthetic test skill$/m);
     expect(d).toMatch(/^\+notes: changed$/m);
   });

@@ -123,7 +123,7 @@ export async function buildServer(app: App, opts: ServerOptions = {}): Promise<F
     if (!principal) {
       // Throttle guessing per client address before answering.
       const wait = limiter.hit(`auth:${req.ip}`, limits.authFailuresPerMinute, 60_000);
-      audit.record({ event: 'api_auth_failed', details: { ip: req.ip, path: url, requestId: req.id } });
+      await audit.record({ event: 'api_auth_failed', details: { ip: req.ip, path: url, requestId: req.id } });
       if (wait) return tooMany(reply, wait, 'too many failed sign-ins from this address');
       return err(reply, 401, 'UNAUTHORIZED', 'missing or invalid x-api-key');
     }
@@ -137,7 +137,7 @@ export async function buildServer(app: App, opts: ServerOptions = {}): Promise<F
     if (!wait && RUN_ROUTES.has(`${req.method} ${req.routeOptions?.url}`)) wait = limiter.hit(`run:${principal.name}`, limits.runsPerHour, 3_600_000);
     if (!wait && `${req.method} ${req.routeOptions?.url}` === SELECT_ROUTE) wait = limiter.hit(`select:${principal.name}`, limits.selectsPerHour, 3_600_000);
     if (wait) {
-      audit.record({ event: 'api_rate_limited', actor: principal.name, details: { path: req.routeOptions?.url ?? url, requestId: req.id } });
+      await audit.record({ event: 'api_rate_limited', actor: principal.name, details: { path: req.routeOptions?.url ?? url, requestId: req.id } });
       return tooMany(reply, wait, `rate limit reached for key "${principal.name}"`);
     }
   });
@@ -149,7 +149,7 @@ export async function buildServer(app: App, opts: ServerOptions = {}): Promise<F
     const body = (req.body ?? {}) as Record<string, unknown>;
     // The key decides the actor; a name in the body is only what the caller claims, kept for context.
     const claimed = (typeof body.approvedBy === 'string' && body.approvedBy) || (typeof body.by === 'string' && body.by) || undefined;
-    audit.record({
+    await audit.record({
       event: 'api_call', actor: principal.name,
       details: { method: req.method, path: req.routeOptions?.url ?? req.url.split('?')[0], status: reply.statusCode, requestId: req.id, ...(claimed ? { onBehalfOf: claimed } : {}) },
     });
@@ -180,10 +180,10 @@ export async function buildServer(app: App, opts: ServerOptions = {}): Promise<F
     return err(reply, 500, 'INTERNAL', 'internal error');
   });
 
-  const siteView = (id: string) => {
-    const s = repo.getSite(id);
+  const siteView = async (id: string) => {
+    const s = await repo.getSite(id);
     if (!s) throw new NotFoundError(`site ${id}`);
-    const versions = repo.listSkillVersions(id);
+    const versions = await repo.listSkillVersions(id);
     return {
       ...s,
       latestApprovedVersion: versions.find((v) => v.status === 'approved')?.version ?? null,
@@ -193,47 +193,47 @@ export async function buildServer(app: App, opts: ServerOptions = {}): Promise<F
 
   f.get(`${PREFIX}/health`, async () => {
     let db = 'ok';
-    try { repo.db.prepare('SELECT 1').get(); } catch { db = 'error'; }
+    try { await repo.ping(); } catch { db = 'error'; }
     const browser = (await app.fetcherHealthy().catch(() => false)) ? 'ok' : 'unavailable';
     return { status: db === 'ok' ? 'ok' : 'degraded', db, browser, version: VERSION };
   });
 
   // ---- sites ----
-  f.get(`${PREFIX}/sites`, async () => repo.listSites().map((s) => siteView(s.id)));
+  f.get(`${PREFIX}/sites`, async () => Promise.all((await repo.listSites()).map((s) => siteView(s.id))));
   f.post(`${PREFIX}/sites`, async (req, reply) => {
     const input = SiteInputSchema.parse(req.body ?? {});
     await assertPublicUrl(input.entryUrl, resolveHost);
-    repo.createSite(input);
-    return reply.code(201).send(siteView(input.id));
+    await repo.createSite(input);
+    return reply.code(201).send(await siteView(input.id));
   });
   f.put<{ Params: { id: string } }>(`${PREFIX}/sites/:id`, async (req) => {
     const patch = parse(SitePatch, req.body);
-    const cur = repo.getSite(req.params.id);
+    const cur = await repo.getSite(req.params.id);
     if (!cur) throw new NotFoundError(`site ${req.params.id}`);
     const merged = SiteInputSchema.parse({ ...cur, ...patch, id: cur.id });
     if (patch.entryUrl) await assertPublicUrl(merged.entryUrl, resolveHost);
-    repo.updateSite(cur.id, merged);
+    await repo.updateSite(cur.id, merged);
     return siteView(cur.id);
   });
   f.post<{ Params: { id: string } }>(`${PREFIX}/sites/:id/discover`, async (req, reply) => {
-    if (!repo.getSite(req.params.id)) throw new NotFoundError(`site ${req.params.id}`);
-    const { runId } = orchestrator.startRun({ trigger: 'api', siteIds: [req.params.id], mode: 'discover', dryRun: true });
+    if (!(await repo.getSite(req.params.id))) throw new NotFoundError(`site ${req.params.id}`);
+    const { runId } = await orchestrator.startRun({ trigger: 'api', siteIds: [req.params.id], mode: 'discover', dryRun: true });
     return reply.code(202).send({ runId });
   });
   f.post<{ Params: { id: string } }>(`${PREFIX}/sites/:id/reset-status`, async (req) => {
-    const s = repo.getSite(req.params.id);
+    const s = await repo.getSite(req.params.id);
     if (!s) throw new NotFoundError(`site ${req.params.id}`);
-    const hasApproved = !!repo.latestSkillByStatus(s.id, 'approved');
-    const hasDraft = !!repo.latestSkillByStatus(s.id, 'draft');
-    repo.setSiteStatus(s.id, hasApproved ? 'ready' : hasDraft ? 'needs_approval' : 'new');
-    repo.autoResolveAttention(s.id, ['auth_failed', 'needs_manual_login', 'blocked']);
+    const hasApproved = !!(await repo.latestSkillByStatus(s.id, 'approved'));
+    const hasDraft = !!(await repo.latestSkillByStatus(s.id, 'draft'));
+    await repo.setSiteStatus(s.id, hasApproved ? 'ready' : hasDraft ? 'needs_approval' : 'new');
+    await repo.autoResolveAttention(s.id, ['auth_failed', 'needs_manual_login', 'blocked']);
     return siteView(s.id);
   });
 
   // ---- skills ----
   f.get<{ Params: { siteId: string } }>(`${PREFIX}/skills/:siteId`, async (req) => {
-    if (!repo.getSite(req.params.siteId)) throw new NotFoundError(`site ${req.params.siteId}`);
-    return repo.listSkillVersions(req.params.siteId).map(({ dry_run_report: _r, ...v }) => v);
+    if (!(await repo.getSite(req.params.siteId))) throw new NotFoundError(`site ${req.params.siteId}`);
+    return (await repo.listSkillVersions(req.params.siteId)).map(({ dry_run_report: _r, ...v }) => v);
   });
   const versionParam = (v: string) => {
     const n = Number(v);
@@ -242,41 +242,41 @@ export async function buildServer(app: App, opts: ServerOptions = {}): Promise<F
   };
   f.get<{ Params: { siteId: string; version: string } }>(`${PREFIX}/skills/:siteId/:version`, async (req) => {
     const v = versionParam(req.params.version);
-    const row = repo.getSkillVersion(req.params.siteId, v);
+    const row = await repo.getSkillVersion(req.params.siteId, v);
     if (!row) throw new NotFoundError(`skill ${req.params.siteId} v${v}`);
-    return { ...row, dry_run_report: row.dry_run_report ? JSON.parse(row.dry_run_report) : null, yaml: store.yaml(req.params.siteId, v) };
+    return { ...row, dry_run_report: row.dry_run_report ? JSON.parse(row.dry_run_report) : null, yaml: await store.yaml(req.params.siteId, v) };
   });
   f.get<{ Params: { siteId: string; version: string }; Querystring: { against?: string } }>(`${PREFIX}/skills/:siteId/:version/diff`, async (req, reply) => {
     const v = versionParam(req.params.version);
     let against = req.query.against ? versionParam(req.query.against) : null;
     if (against === null) {
-      const prev = repo.listSkillVersions(req.params.siteId).find((r) => r.version < v);
+      const prev = (await repo.listSkillVersions(req.params.siteId)).find((r) => r.version < v);
       if (!prev) throw new ValidationError('no earlier version to diff against; pass ?against=');
       against = prev.version;
     }
-    return reply.type('text/plain; charset=utf-8').send(store.diff(req.params.siteId, against, v));
+    return reply.type('text/plain; charset=utf-8').send(await store.diff(req.params.siteId, against, v));
   });
   f.post<{ Params: { siteId: string; version: string } }>(`${PREFIX}/skills/:siteId/:version/approve`, async (req) => {
     const body = parse(Approve, req.body);
-    store.approve(req.params.siteId, versionParam(req.params.version), body.approvedBy, body.notes);
+    await store.approve(req.params.siteId, versionParam(req.params.version), body.approvedBy, body.notes);
     return { ok: true };
   });
   f.post<{ Params: { siteId: string; version: string } }>(`${PREFIX}/skills/:siteId/:version/reject`, async (req) => {
     const body = parse(Reject, req.body);
-    store.reject(req.params.siteId, versionParam(req.params.version), body.by, body.notes);
+    await store.reject(req.params.siteId, versionParam(req.params.version), body.by, body.notes);
     return { ok: true };
   });
 
   // ---- runs ----
   f.post(`${PREFIX}/runs`, async (req, reply) => {
     const body = parse(RunBody, req.body);
-    for (const id of body.siteIds ?? []) if (!repo.getSite(id)) throw new NotFoundError(`site ${id}`);
-    const { runId } = orchestrator.startRun({ trigger: 'api', siteIds: body.siteIds, dryRun: body.dryRun, force: body.force });
+    for (const id of body.siteIds ?? []) if (!(await repo.getSite(id))) throw new NotFoundError(`site ${id}`);
+    const { runId } = await orchestrator.startRun({ trigger: 'api', siteIds: body.siteIds, dryRun: body.dryRun, force: body.force });
     return reply.code(202).send({ runId });
   });
   f.get(`${PREFIX}/runs`, async (req) => repo.listRuns(parse(RunsQuery, req.query).limit ?? 20));
   f.get<{ Params: { id: string } }>(`${PREFIX}/runs/:id`, async (req) => {
-    const r = repo.getRun(req.params.id);
+    const r = await repo.getRun(req.params.id);
     if (!r) throw new NotFoundError(`run ${req.params.id}`);
     return r;
   });
@@ -286,12 +286,12 @@ export async function buildServer(app: App, opts: ServerOptions = {}): Promise<F
   // ---- Ask AI: LLM selection of projects for a free-text need ----
   f.post(`${PREFIX}/projects/select/estimate`, async (req) => {
     const body = parse(SelectBody.extend({ prompt: z.string().max(2000).optional() }), req.body);
-    const rows = selector.candidates(body.filter ?? {}, body.ids);
-    return { ...selector.estimate(rows), budget: selector.budget() };
+    const rows = await selector.candidates(body.filter ?? {}, body.ids);
+    return { ...selector.estimate(rows), budget: await selector.budget() };
   });
   f.post(`${PREFIX}/projects/select`, async (req) => {
     const body = parse(SelectBody, req.body);
-    const rows = selector.candidates(body.filter ?? {}, body.ids);
+    const rows = await selector.candidates(body.filter ?? {}, body.ids);
     // Stop paying for batches nobody will read when the caller hangs up.
     const gone = new AbortController();
     const onClose = () => gone.abort(Object.assign(new Error('client disconnected'), { name: 'AbortError' }));
@@ -305,16 +305,16 @@ export async function buildServer(app: App, opts: ServerOptions = {}): Promise<F
   f.get(`${PREFIX}/projects/export`, async (req, reply) => {
     const q = parse(ProjectQuery, req.query);
     reply.header('content-disposition', 'attachment; filename="projects.csv"');
-    return reply.type('text/csv; charset=utf-8').send(repo.exportCsv(q));
+    return reply.type('text/csv; charset=utf-8').send(await repo.exportCsv(q));
   });
 
   // ---- review ----
   f.get<{ Querystring: { site?: string; resolved?: string } }>(`${PREFIX}/review`, async (req) =>
-    repo.listReview({ site: req.query.site ? SiteIdSchema.parse(req.query.site) : undefined, resolved: req.query.resolved === 'true' })
+    (await repo.listReview({ site: req.query.site ? SiteIdSchema.parse(req.query.site) : undefined, resolved: req.query.resolved === 'true' }))
       .map((r) => ({ ...r, resolved: !!r.resolved, payload: r.payload ? JSON.parse(r.payload) : null })));
   f.post<{ Params: { id: string } }>(`${PREFIX}/review/:id/resolve`, async (req) => {
     const body = parse(ResolveReview, req.body);
-    const r = repo.getReview(parse(IdParam, req.params).id);
+    const r = await repo.getReview(parse(IdParam, req.params).id);
     if (!r) throw new NotFoundError(`review ${req.params.id}`);
     if (r.resolved) throw new ValidationError('review item already resolved');
     if (body.action === 'accept') {
@@ -323,12 +323,12 @@ export async function buildServer(app: App, opts: ServerOptions = {}): Promise<F
       const invalid = validateMandatory(norm);
       if (invalid) throw new ValidationError(invalid);
       const hash = dedupHash(r.site_id!, norm.project_name!, norm.related_url!);
-      const outcome = repo.upsertProject({ ...norm, project_name: norm.project_name!, related_url: norm.related_url!, dedup_hash: hash },
+      const outcome = await repo.upsertProject({ ...norm, project_name: norm.project_name!, related_url: norm.related_url!, dedup_hash: hash },
         { runId: r.run_id ?? 'review', siteId: r.site_id! });
-      repo.resolveReview(r.id);
+      await repo.resolveReview(r.id);
       return { ok: true, outcome, dedup_hash: hash };
     }
-    repo.resolveReview(r.id);
+    await repo.resolveReview(r.id);
     return { ok: true };
   });
 
@@ -336,15 +336,15 @@ export async function buildServer(app: App, opts: ServerOptions = {}): Promise<F
   f.get<{ Querystring: { resolved?: string } }>(`${PREFIX}/attention`, async (req) => repo.listAttention(req.query.resolved === 'true'));
   f.post<{ Params: { id: string } }>(`${PREFIX}/attention/:id/resolve`, async (req) => {
     parse(By, req.body);
-    const a = repo.getAttention(parse(IdParam, req.params).id);
+    const a = await repo.getAttention(parse(IdParam, req.params).id);
     if (!a) throw new NotFoundError(`attention item ${req.params.id}`);
-    repo.resolveAttention(a.id);
+    await repo.resolveAttention(a.id);
     return { ok: true };
   });
 
   // ---- usage ----
   f.get(`${PREFIX}/usage`, async (req) => {
-    const rows = repo.usage(parse(UsageQuery, req.query)) as { input_tokens: number; output_tokens: number; cost_usd: number; calls: number }[];
+    const rows = await repo.usage(parse(UsageQuery, req.query)) as { input_tokens: number; output_tokens: number; cost_usd: number; calls: number }[];
     const totals = rows.reduce((t, r) => ({
       calls: t.calls + r.calls, input_tokens: t.input_tokens + (r.input_tokens ?? 0), output_tokens: t.output_tokens + (r.output_tokens ?? 0),
       cost_usd: Math.round((t.cost_usd + (r.cost_usd ?? 0)) * 1e6) / 1e6,
