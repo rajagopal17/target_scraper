@@ -51,6 +51,7 @@ export interface TestAppOptions {
   credentials?: CredentialProvider;
   sessionStore?: SessionStore;
   apiKey?: string;
+  extraApiKeys?: string;
   fetcher?: FakeFetcher;
 }
 
@@ -79,6 +80,7 @@ export function makeTestApp(o: TestAppOptions = {}): TestApp {
     today: () => TODAY,
     sites: o.sites ?? [ADB_SITE, UNW_SITE],
     apiKey: o.apiKey ?? 'test-key',
+    extraApiKeys: o.extraApiKeys ?? '',
     credentials: o.credentials,
     sessionStore: o.sessionStore ?? { load: async () => null, save: async () => undefined, clear: async () => undefined },
   });

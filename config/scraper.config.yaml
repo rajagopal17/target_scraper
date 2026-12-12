@@ -2,7 +2,10 @@ timezone: Asia/Kolkata
 schedule: "0 6 * * *"            # cron, in timezone above
 api:
   port: 8085
-  apiKeyEnv: SCRAPER_API_KEY
+  apiKeyEnv: SCRAPER_API_KEY        # admin key; scoped keys for other programs: SCRAPER_API_KEYS (see README)
+  rateLimit: { requestsPerMinute: 120, runsPerHour: 6, authFailuresPerMinute: 20, selectsPerHour: 20 }
+  # POST /api/v1/projects/select ("Ask AI" for API callers). dailyUsd is a rolling 24 h cap across all keys.
+  select: { enabled: true, dailyUsd: 2, maxRows: 1500, maxConcurrent: 2, timeoutSec: 180 }
 db:
   path: data/projects.db
 contextFile: extractor_context.md

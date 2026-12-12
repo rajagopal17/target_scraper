@@ -1,36 +1,54 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import { z, ZodError } from 'zod';
 import type { App } from '../app.js';
 import { VERSION } from '../app.js';
-import { SiteInputSchema } from '../config/schema.js';
-import { ConflictError, NotFoundError, RunInProgressError, ScraperError, ValidationError } from '../core/errors.js';
+import { SiteIdSchema, SiteInputSchema } from '../config/schema.js';
+import { ConflictError, LlmGuardError, LlmTransportError, NotFoundError, RunInProgressError, SchemaInvalidError, ScraperError, ValidationError } from '../core/errors.js';
+import { BudgetError, ProjectSelector } from '../select/project-select.js';
 import { normalizeFields } from '../extract/normalize.js';
 import { dedupHash } from '../extract/dedup.js';
 import { validateMandatory } from '../extract/pipeline.js';
+import { RateLimiter, allows, assertPublicUrl, authenticate, dnsResolver, parseApiKeys, type Principal, type Resolver, type Scope } from './guard.js';
 
 const PREFIX = '/api/v1';
 
-function keysEqual(a: string, b: string): boolean {
-  const ha = createHash('sha256').update(a).digest();
-  const hb = createHash('sha256').update(b).digest();
-  return timingSafeEqual(ha, hb) && a.length > 0 && b.length > 0;
+export interface ServerOptions {
+  /** DNS lookup used by the SSRF check on site URLs (tests inject a fake). */
+  resolveHost?: Resolver;
+  /** Clock for rate-limit windows (tests). */
+  now?: () => number;
 }
+
+/** Routes that start browser work and spend LLM tokens. Everything else that writes is admin. */
+const RUN_ROUTES = new Set([`POST ${PREFIX}/runs`, `POST ${PREFIX}/sites/:id/discover`]);
+/** Spends LLM tokens without browser work: run scope, its own hourly limit and USD cap. */
+const SELECT_ROUTE = `POST ${PREFIX}/projects/select`;
+const ESTIMATE_ROUTE = `POST ${PREFIX}/projects/select/estimate`;
+function requiredScope(method: string, route: string | undefined): Scope {
+  if (method === 'GET' || method === 'HEAD') return 'read';
+  if (`${method} ${route}` === ESTIMATE_ROUTE) return 'read'; // no LLM call
+  return RUN_ROUTES.has(`${method} ${route}`) || `${method} ${route}` === SELECT_ROUTE ? 'run' : 'admin';
+}
+const REQUEST_ID = /^[A-Za-z0-9._-]{8,64}$/;
 
 const err = (reply: FastifyReply, status: number, code: string, message: string) =>
   reply.code(status).send({ error: { code, message } });
 
 const parse = <T>(schema: z.ZodType<T>, data: unknown): T => schema.parse(data ?? {});
+const tooMany = (reply: FastifyReply, retryAfterSec: number, message: string) =>
+  reply.code(429).header('retry-after', String(retryAfterSec)).send({ error: { code: 'RATE_LIMITED', message } });
 
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use YYYY-MM-DD');
 const ProjectQuery = z.object({
-  site: z.string().optional(),
+  site: SiteIdSchema.optional(),
   status: z.enum(['active', 'expired', 'all']).optional(),
-  deadline_from: z.string().optional(),
-  deadline_to: z.string().optional(),
-  sector: z.string().optional(),
-  q: z.string().optional(),
+  deadline_from: isoDate.optional(),
+  deadline_to: isoDate.optional(),
+  sector: z.string().max(200).optional(),
+  q: z.string().max(200).optional(),
   limit: z.coerce.number().int().positive().max(1000).optional(),
   offset: z.coerce.number().int().nonnegative().optional(),
   format: z.literal('csv').optional(),
@@ -47,43 +65,94 @@ const SitePatch = z.object({
   budgetOverrides: z.record(z.unknown()).optional(),
 }).strict();
 
-const Approve = z.object({ approvedBy: z.string().min(1), notes: z.string().optional() });
-const Reject = z.object({ by: z.string().min(1), notes: z.string().min(1) });
-const RunBody = z.object({ siteIds: z.array(z.string()).optional(), dryRun: z.boolean().optional(), force: z.boolean().optional() });
+const person = z.string().min(1).max(100);
+const Approve = z.object({ approvedBy: person, notes: z.string().max(2000).optional() });
+const Reject = z.object({ by: person, notes: z.string().min(1).max(2000) });
+const RunBody = z.object({ siteIds: z.array(SiteIdSchema).max(50).optional(), dryRun: z.boolean().optional(), force: z.boolean().optional() }).strict();
 const ResolveReview = z.object({
-  by: z.string().min(1),
+  by: person,
   action: z.enum(['dismiss', 'accept']),
   fields: z.record(z.unknown()).optional(),
 });
-const By = z.object({ by: z.string().min(1) });
+const By = z.object({ by: person });
+const IdParam = z.object({ id: z.coerce.number().int().positive() });
+const RunsQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).optional() });
+const SelectFilter = ProjectQuery.omit({ limit: true, offset: true, format: true }).strict();
+const SelectBody = z.object({
+  /** What the caller is looking for, in plain language. */
+  prompt: z.string().trim().min(1).max(2000),
+  /** Which projects to consider (same filters as GET /projects; default status=active). */
+  filter: SelectFilter.optional(),
+  /** Optional: only these project ids (still within the filter). */
+  ids: z.array(z.number().int().positive()).max(5000).optional(),
+}).strict();
+const UsageQuery = z.object({ from: isoDate.optional(), to: isoDate.optional(), site: SiteIdSchema.optional() });
 
-export async function buildServer(app: App): Promise<FastifyInstance> {
-  const f = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
+export async function buildServer(app: App, opts: ServerOptions = {}): Promise<FastifyInstance> {
+  const f = Fastify({
+    logger: false,
+    bodyLimit: 256 * 1024,
+    // Accept a caller's correlation id when it is safe to echo; otherwise make one.
+    genReqId: (req) => { const h = req.headers['x-request-id']; return typeof h === 'string' && REQUEST_ID.test(h) ? h : randomUUID(); },
+  });
   const { repo, store, orchestrator, audit } = app;
+  const principals = parseApiKeys(app.apiKey, app.extraApiKeys);
+  const limits = app.config.api.rateLimit;
+  const limiter = new RateLimiter(opts.now);
+  const resolveHost = opts.resolveHost ?? dnsResolver;
+  const who = new WeakMap<FastifyRequest, Principal>();
+  const selector = new ProjectSelector({ llm: app.llm, repo, config: () => app.config });
 
   await f.register(swagger, {
     openapi: {
       info: { title: 'target_scraper', version: VERSION, description: 'Procurement opportunity scraper microservice' },
-      components: { securitySchemes: { apiKey: { type: 'apiKey', name: 'x-api-key', in: 'header' } } },
+      components: { securitySchemes: { apiKey: { type: 'apiKey', name: 'x-api-key', in: 'header', description: 'Scopes: read (GET), run (POST /runs, /sites/:id/discover), admin (all other writes)' } } },
       security: [{ apiKey: [] }],
     },
   });
   await f.register(swaggerUi, { routePrefix: `${PREFIX}/docs` });
 
   f.addHook('onRequest', async (req, reply) => {
+    reply.header('x-request-id', req.id);
+    reply.header('x-content-type-options', 'nosniff');
+    reply.header('cache-control', 'no-store');
     const url = req.url.split('?')[0];
     if (url === `${PREFIX}/health` || url.startsWith(`${PREFIX}/docs`)) return;
-    const key = req.headers['x-api-key'];
-    if (typeof key !== 'string' || !app.apiKey || !keysEqual(key, app.apiKey)) {
+
+    const principal = authenticate(principals, req.headers['x-api-key']);
+    if (!principal) {
+      // Throttle guessing per client address before answering.
+      const wait = limiter.hit(`auth:${req.ip}`, limits.authFailuresPerMinute, 60_000);
+      audit.record({ event: 'api_auth_failed', details: { ip: req.ip, path: url, requestId: req.id } });
+      if (wait) return tooMany(reply, wait, 'too many failed sign-ins from this address');
       return err(reply, 401, 'UNAUTHORIZED', 'missing or invalid x-api-key');
+    }
+    who.set(req, principal);
+
+    const need = requiredScope(req.method, req.routeOptions?.url);
+    if (!allows(principal.scope, need)) {
+      return err(reply, 403, 'FORBIDDEN', `key "${principal.name}" has scope ${principal.scope}; this call needs ${need}`);
+    }
+    let wait = limiter.hit(`req:${principal.name}`, limits.requestsPerMinute, 60_000);
+    if (!wait && RUN_ROUTES.has(`${req.method} ${req.routeOptions?.url}`)) wait = limiter.hit(`run:${principal.name}`, limits.runsPerHour, 3_600_000);
+    if (!wait && `${req.method} ${req.routeOptions?.url}` === SELECT_ROUTE) wait = limiter.hit(`select:${principal.name}`, limits.selectsPerHour, 3_600_000);
+    if (wait) {
+      audit.record({ event: 'api_rate_limited', actor: principal.name, details: { path: req.routeOptions?.url ?? url, requestId: req.id } });
+      return tooMany(reply, wait, `rate limit reached for key "${principal.name}"`);
     }
   });
 
   f.addHook('onResponse', async (req, reply) => {
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return;
+    const principal = who.get(req);
+    if (!principal) return; // unauthenticated calls are audited as api_auth_failed
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const actor = (typeof body.approvedBy === 'string' && body.approvedBy) || (typeof body.by === 'string' && body.by) || 'api';
-    audit.record({ event: 'api_call', actor, details: { method: req.method, path: req.routeOptions?.url ?? req.url.split('?')[0], status: reply.statusCode } });
+    // The key decides the actor; a name in the body is only what the caller claims, kept for context.
+    const claimed = (typeof body.approvedBy === 'string' && body.approvedBy) || (typeof body.by === 'string' && body.by) || undefined;
+    audit.record({
+      event: 'api_call', actor: principal.name,
+      details: { method: req.method, path: req.routeOptions?.url ?? req.url.split('?')[0], status: reply.statusCode, requestId: req.id, ...(claimed ? { onBehalfOf: claimed } : {}) },
+    });
   });
 
   f.setErrorHandler((e, _req, reply) => {
@@ -95,6 +164,17 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
     if ((e as { validation?: unknown }).validation || (e as { statusCode?: number }).statusCode === 400) {
       return err(reply, 400, 'VALIDATION', (e as Error).message);
     }
+    const sc = (e as { statusCode?: number }).statusCode;
+    if (sc === 413) return err(reply, 413, 'PAYLOAD_TOO_LARGE', 'request body is larger than 256 KB');
+    if (sc === 415) return err(reply, 415, 'UNSUPPORTED_MEDIA_TYPE', 'send application/json');
+    if (e instanceof BudgetError) return err(reply, 429, e.code, e.message);
+    if (e instanceof ScraperError && e.code === 'SELECT_DISABLED') return err(reply, 503, e.code, e.message);
+    if (e instanceof LlmTransportError || e instanceof SchemaInvalidError || e instanceof LlmGuardError) {
+      app.logger.error({ err: e.message, code: e.code }, 'llm error in api call');
+      return err(reply, 502, 'LLM_ERROR', 'the language model call failed; see the server logs');
+    }
+    if ((e as Error).name === 'TimeoutError') return err(reply, 504, 'TIMEOUT', 'the request took too long and was stopped');
+    if ((e as Error).name === 'AbortError') return err(reply, 499, 'CANCELLED', 'the request was cancelled');
     if (e instanceof ScraperError) return err(reply, 500, e.code, e.message);
     app.logger.error({ err: (e as Error).message }, 'api error');
     return err(reply, 500, 'INTERNAL', 'internal error');
@@ -122,6 +202,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   f.get(`${PREFIX}/sites`, async () => repo.listSites().map((s) => siteView(s.id)));
   f.post(`${PREFIX}/sites`, async (req, reply) => {
     const input = SiteInputSchema.parse(req.body ?? {});
+    await assertPublicUrl(input.entryUrl, resolveHost);
     repo.createSite(input);
     return reply.code(201).send(siteView(input.id));
   });
@@ -130,6 +211,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
     const cur = repo.getSite(req.params.id);
     if (!cur) throw new NotFoundError(`site ${req.params.id}`);
     const merged = SiteInputSchema.parse({ ...cur, ...patch, id: cur.id });
+    if (patch.entryUrl) await assertPublicUrl(merged.entryUrl, resolveHost);
     repo.updateSite(cur.id, merged);
     return siteView(cur.id);
   });
@@ -192,7 +274,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
     const { runId } = orchestrator.startRun({ trigger: 'api', siteIds: body.siteIds, dryRun: body.dryRun, force: body.force });
     return reply.code(202).send({ runId });
   });
-  f.get<{ Querystring: { limit?: string } }>(`${PREFIX}/runs`, async (req) => repo.listRuns(req.query.limit ? Number(req.query.limit) : 20));
+  f.get(`${PREFIX}/runs`, async (req) => repo.listRuns(parse(RunsQuery, req.query).limit ?? 20));
   f.get<{ Params: { id: string } }>(`${PREFIX}/runs/:id`, async (req) => {
     const r = repo.getRun(req.params.id);
     if (!r) throw new NotFoundError(`run ${req.params.id}`);
@@ -201,6 +283,25 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
 
   // ---- projects ----
   f.get(`${PREFIX}/projects`, async (req) => repo.queryProjects(parse(ProjectQuery, req.query)));
+  // ---- Ask AI: LLM selection of projects for a free-text need ----
+  f.post(`${PREFIX}/projects/select/estimate`, async (req) => {
+    const body = parse(SelectBody.extend({ prompt: z.string().max(2000).optional() }), req.body);
+    const rows = selector.candidates(body.filter ?? {}, body.ids);
+    return { ...selector.estimate(rows), budget: selector.budget() };
+  });
+  f.post(`${PREFIX}/projects/select`, async (req) => {
+    const body = parse(SelectBody, req.body);
+    const rows = selector.candidates(body.filter ?? {}, body.ids);
+    // Stop paying for batches nobody will read when the caller hangs up.
+    const gone = new AbortController();
+    const onClose = () => gone.abort(Object.assign(new Error('client disconnected'), { name: 'AbortError' }));
+    req.raw.socket?.once('close', onClose);
+    try {
+      const result = await selector.select(body.prompt, rows, { caller: who.get(req)!.name, requestId: req.id, signal: gone.signal });
+      return { ...result, requestId: req.id };
+    } finally { req.raw.socket?.off('close', onClose); }
+  });
+
   f.get(`${PREFIX}/projects/export`, async (req, reply) => {
     const q = parse(ProjectQuery, req.query);
     reply.header('content-disposition', 'attachment; filename="projects.csv"');
@@ -209,11 +310,11 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
 
   // ---- review ----
   f.get<{ Querystring: { site?: string; resolved?: string } }>(`${PREFIX}/review`, async (req) =>
-    repo.listReview({ site: req.query.site, resolved: req.query.resolved === 'true' })
+    repo.listReview({ site: req.query.site ? SiteIdSchema.parse(req.query.site) : undefined, resolved: req.query.resolved === 'true' })
       .map((r) => ({ ...r, resolved: !!r.resolved, payload: r.payload ? JSON.parse(r.payload) : null })));
   f.post<{ Params: { id: string } }>(`${PREFIX}/review/:id/resolve`, async (req) => {
     const body = parse(ResolveReview, req.body);
-    const r = repo.getReview(Number(req.params.id));
+    const r = repo.getReview(parse(IdParam, req.params).id);
     if (!r) throw new NotFoundError(`review ${req.params.id}`);
     if (r.resolved) throw new ValidationError('review item already resolved');
     if (body.action === 'accept') {
@@ -235,15 +336,15 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   f.get<{ Querystring: { resolved?: string } }>(`${PREFIX}/attention`, async (req) => repo.listAttention(req.query.resolved === 'true'));
   f.post<{ Params: { id: string } }>(`${PREFIX}/attention/:id/resolve`, async (req) => {
     parse(By, req.body);
-    const a = repo.getAttention(Number(req.params.id));
+    const a = repo.getAttention(parse(IdParam, req.params).id);
     if (!a) throw new NotFoundError(`attention item ${req.params.id}`);
     repo.resolveAttention(a.id);
     return { ok: true };
   });
 
   // ---- usage ----
-  f.get<{ Querystring: { from?: string; to?: string; site?: string } }>(`${PREFIX}/usage`, async (req) => {
-    const rows = repo.usage(req.query) as { input_tokens: number; output_tokens: number; cost_usd: number; calls: number }[];
+  f.get(`${PREFIX}/usage`, async (req) => {
+    const rows = repo.usage(parse(UsageQuery, req.query)) as { input_tokens: number; output_tokens: number; cost_usd: number; calls: number }[];
     const totals = rows.reduce((t, r) => ({
       calls: t.calls + r.calls, input_tokens: t.input_tokens + (r.input_tokens ?? 0), output_tokens: t.output_tokens + (r.output_tokens ?? 0),
       cost_usd: Math.round((t.cost_usd + (r.cost_usd ?? 0)) * 1e6) / 1e6,

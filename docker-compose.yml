@@ -6,12 +6,14 @@ services:
     image: target_scraper:latest
     container_name: target_scraper
     ports:
-      - "8085:8085"
+      # Loopback only by default. To let other machines call the API, set SCRAPER_BIND=0.0.0.0 and put TLS in front.
+      - "${SCRAPER_BIND:-127.0.0.1}:8085:8085"
     env_file:
       - path: .env
         required: false
     environment:
-      SCRAPER_API_KEY: ${SCRAPER_API_KEY:-dev-local-key}
+      # No default key: compose refuses to start without one (the server also rejects short or placeholder keys).
+      SCRAPER_API_KEY: ${SCRAPER_API_KEY:?set SCRAPER_API_KEY in .env (32+ random characters)}
       SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
       LLM_MODE: ${LLM_MODE:-live}
       LOG_LEVEL: ${LOG_LEVEL:-info}

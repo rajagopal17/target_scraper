@@ -201,6 +201,13 @@ export class Repository {
     return { sql: w.length ? `WHERE ${w.join(' AND ')}` : '', args };
   }
 
+  /** Up to `cap + 1` matching projects (so callers can tell "more than cap" apart), same filters as queryProjects. */
+  projectsForSelection(f: ProjectFilter, cap: number): Project12[] {
+    const { sql, args } = this.projectWhere(f);
+    return this.db.prepare(`SELECT ${PROJECT12_SQL} FROM projects ${sql} ORDER BY deadline IS NULL, deadline, id LIMIT ?`)
+      .all(...args, cap + 1) as Project12[];
+  }
+
   queryProjects(f: ProjectFilter = {}): { items: Project12[]; total: number } {
     const { sql, args } = this.projectWhere(f);
     const total = (this.db.prepare(`SELECT COUNT(*) AS n FROM projects ${sql}`).get(...args) as { n: number }).n;
@@ -278,6 +285,13 @@ export class Repository {
       ? this.db.prepare(`SELECT COUNT(*) AS n FROM extraction_log WHERE run_id=? AND site_id=? AND model != 'prefilter'`).get(runId, siteId)
       : this.db.prepare(`SELECT COUNT(*) AS n FROM extraction_log WHERE run_id=? AND model != 'prefilter'`).get(runId);
     return (q as { n: number }).n;
+  }
+
+  /** Total LLM cost logged since `sinceIso` for calls whose run_id starts with `runPrefix` (e.g. "select:"). */
+  llmSpendSince(sinceIso: string, runPrefix: string): number {
+    const r = this.db.prepare(`SELECT COALESCE(SUM(cost_usd), 0) AS usd FROM extraction_log WHERE created_at >= ? AND run_id LIKE ? || '%'`)
+      .get(sinceIso, runPrefix) as { usd: number };
+    return r.usd;
   }
 
   usage(f: { from?: string; to?: string; site?: string }): unknown[] {

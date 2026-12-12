@@ -2,7 +2,7 @@ import type { Repository } from '../db/repository.js';
 
 export type AuditEventName =
   | 'credential_read' | 'skill_drafted' | 'skill_approved' | 'skill_retired' | 'skill_used_unapproved'
-  | 'run_started' | 'run_finished' | 'site_blocked' | 'api_call' | 'lock_takeover';
+  | 'run_started' | 'run_finished' | 'site_blocked' | 'api_call' | 'api_auth_failed' | 'api_rate_limited' | 'lock_takeover';
 
 export interface AuditEvent {
   event: AuditEventName;
