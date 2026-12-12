@@ -28,3 +28,10 @@
   auth: none
   attachments: false
   enabled: true
+- id: fundsforngos
+  name: fundsforNGOs – Grants & Funding › Funds for NGOs
+  entryUrl: https://www2.fundsforngos.org/
+  hint: "Grants & Funding menu → Funds for NGOs list; each post page has the call details and a 'Deadline: dd-MMM-yyyy' line"
+  auth: none
+  attachments: false
+  enabled: false   # parked 2026-12-12: all HTML pages and robots.txt sit behind a Cloudflare managed challenge (no bypass, D3); the open WordPress REST API/feed is not used without permission. Re-enable once the owner provides API access / terms that allow automated collection
