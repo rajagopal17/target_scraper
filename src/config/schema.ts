@@ -69,6 +69,19 @@ export const ScraperConfigSchema = z.object({
     schema: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/).default('public'),
     poolMax: z.number().int().min(1).max(50).default(10),
   }).default({}),
+  /**
+   * Topics (Trending projects): runs only in the separate `topics` container (src/topics/main.ts). The scraper
+   * itself never reads these settings except `enabled` for GET /topics. TOPICS_ENABLED=false overrides enabled.
+   */
+  topics: z.object({
+    enabled: z.boolean().default(true),
+    schedule: z.string().min(1).default('30 6 * * *'),     // after the scrape; waits while a run is still going
+    refitWeekday: z.number().int().min(0).max(6).default(1), // 1 = Monday: full re-fit; other days only assign new calls
+    model: z.string().min(1).default('Xenova/all-MiniLM-L6-v2'),
+    minTopicSize: z.number().int().min(2).default(5),
+    topN: z.number().int().min(1).max(50).default(10),
+    dailyUsd: z.number().nonnegative().default(0.1),        // topic naming only; separate from select's cap
+  }).default({}),
   /** Folder for downloaded feed files and the UI's spend file (not the database any more). */
   dataDir: z.string().min(1).default('data'),
   contextFile: z.string().min(1),

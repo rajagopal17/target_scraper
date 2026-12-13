@@ -11,6 +11,7 @@ import { BudgetError, ProjectSelector } from '../select/project-select.js';
 import { normalizeFields } from '../extract/normalize.js';
 import { dedupHash } from '../extract/dedup.js';
 import { validateMandatory } from '../extract/pipeline.js';
+import { registerTopicRoutes } from '../topics/api.js';
 import { RateLimiter, allows, assertPublicUrl, authenticate, dnsResolver, parseApiKeys, type Principal, type Resolver, type Scope } from './guard.js';
 
 const PREFIX = '/api/v1';
@@ -351,6 +352,9 @@ export async function buildServer(app: App, opts: ServerOptions = {}): Promise<F
     }), { calls: 0, input_tokens: 0, output_tokens: 0, cost_usd: 0 });
     return { rows, totals };
   });
+
+  // ---- topics (Trending projects): read-only, never throws, answers with no topics when off or failing ----
+  registerTopicRoutes(f, app);
 
   return f;
 }

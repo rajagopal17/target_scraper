@@ -171,6 +171,28 @@ Each site is skipped if it last finished OK less than `cooldownHours` (default 1
 last run and the next allowed time in IST. Override with `npm run scrape -- --force` (or `"force": true` on `POST /runs`).
 Failed runs don't count, so a broken site can be retried immediately. Design: `DESIGN.md` D15.
 
+## Topics (Trending projects, optional addon)
+
+Groups the active calls into topics for Propper's "Trending projects": BERTopic's method rebuilt in Node
+(`src/topics`): local embeddings (transformers.js, `Xenova/all-MiniLM-L6-v2`, cached in `data/models`), UMAP,
+k-means with a distance cut-off for "not grouped", and keywords from c-TF-IDF re-ranked by embeddings. The
+scraper's own LLM names each new topic (purpose `topic_name`, run id `topics:<run>`, own daily cap
+`topics.dailyUsd`, default USD 0.10; over the cap the keywords are the name).
+
+- **Its own container,** `topics` in docker-compose.yml (1.5 GB memory, 1 CPU). The scraper does not depend
+  on it: stop or remove it and nothing else changes. It waits while a scraper run is going.
+- **Schedule:** `topics.schedule` (default 06:30): a full re-fit on `topics.refitWeekday` (Monday), otherwise
+  newly found calls go to the nearest topic. The first re-fit runs when the container starts with no topics.
+  Topics that match last week's keep their id and name.
+- **Own tables** (`topic_runs`, `topic_topics`, `topic_members`, `topic_embeddings`) and own migrations
+  (`src/topics/migrations`, tracked in `topic_migrations`), applied only by the topics container.
+  `projects` and `GET /projects` are untouched.
+- **API (read scope):** `GET /api/v1/topics` (top `topics.topN` by calls first found in the last 7 days, then
+  size; `notGrouped`) and `GET /api/v1/topics/:id/projects?limit=&offset=` (`{items: [{id, firstSeen}], total}`).
+  Both answer 200 with nothing when off, before the first fit, or on any error.
+- **Off switch:** `TOPICS_ENABLED=false` in `.env`.
+- **By hand:** `docker compose run --rm --no-deps topics node dist/topics/main.js refit` (or `assign`).
+
 ## Web UI (optional addon)
 
 `ui/` is a separate Express app with its own `package.json`. The scraper does not depend on it, and it runs on the

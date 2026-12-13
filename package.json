@@ -28,6 +28,7 @@
   "dependencies": {
     "@fastify/swagger": "^9.5.0",
     "@fastify/swagger-ui": "^5.2.0",
+    "@huggingface/transformers": "^4.3.2",
     "@mozilla/readability": "^0.6.0",
     "better-sqlite3": "^12.4.0",
     "diff": "^7.0.0",
@@ -43,6 +44,7 @@
     "playwright": "1.65.1",
     "turndown": "^7.2.0",
     "turndown-plugin-gfm": "^1.0.2",
+    "umap-js": "^1.4.0",
     "zod": "^3.25.0",
     "zod-to-json-schema": "^3.24.0"
   },
