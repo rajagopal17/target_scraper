@@ -45,7 +45,12 @@ const SCHEMA = {
 const clean = (s) => String(s ?? '').replace(/[|\r\n]+/g, ' ').slice(0, 300);
 const line = (p) => [p.id, clean(p.name), clean(p.location), clean(p.sectors.join('; ')), clean(p.expertise.join(', ')), p.consultantType, p.deadline ?? 'none'].join(' | ');
 
-export function llmAvailable() { return !!process.env.OPENAI_API_KEY; }
+/** OpenAI key for Ask AI: LLM_API_KEY when LLM_PROVIDER is openai or unset, else OPENAI_API_KEY (older setups). */
+function openaiKey() {
+  const provider = process.env.LLM_PROVIDER?.trim() || 'openai';
+  return (provider === 'openai' ? process.env.LLM_API_KEY?.trim() : undefined) || process.env.OPENAI_API_KEY?.trim() || undefined;
+}
+export function llmAvailable() { return !!openaiKey(); }
 
 /** Rough pre-flight estimate shown before the user sends a prompt. */
 export function estimate(projects) {
@@ -58,9 +63,9 @@ export function estimate(projects) {
 
 /** @returns {Promise<{matches: {id:number, score:number, reason:string}[], usage: {input:number, output:number}, usd: number|null, model: string}>} */
 export async function selectProjects(need, projects) {
-  if (!llmAvailable()) throw Object.assign(new Error('OPENAI_API_KEY is not set in .env'), { status: 503 });
+  if (!llmAvailable()) throw Object.assign(new Error('no OpenAI key: set LLM_API_KEY in .env (Ask AI uses OpenAI)'), { status: 503 });
   if (projects.length > MAX_ROWS) throw Object.assign(new Error(`${projects.length} projects in scope; narrow the filters to ${MAX_ROWS} or fewer before asking the LLM`), { status: 413 });
-  const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, maxRetries: 2, timeout: 120_000 });
+  const client = new OpenAI({ apiKey: openaiKey(), maxRetries: 2, timeout: 120_000 });
   const batches = [];
   for (let i = 0; i < projects.length; i += BATCH) batches.push(projects.slice(i, i + BATCH));
 

@@ -104,7 +104,7 @@ describe('Phase 1 offline fixture runs (F18 layer 2: zero network, zero tokens)'
     const dump = JSON.stringify(rows);
     const files = readdirSync(app.tmp, { recursive: true, withFileTypes: true }).filter((f) => f.isFile())
       .map((f) => readFileSync(path.join(f.parentPath ?? (f as unknown as { path: string }).path, f.name), 'utf8')).join('\n');
-    for (const secret of ['test-key', process.env.OPENAI_API_KEY].filter(Boolean) as string[]) {
+    for (const secret of ['test-key', process.env.LLM_API_KEY, process.env.OPENAI_API_KEY].filter(Boolean) as string[]) {
       expect(dump).not.toContain(secret);
       expect(files).not.toContain(secret);
     }

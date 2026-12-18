@@ -41,7 +41,44 @@ export function parseConfig(raw: unknown, file = 'scraper.config.yaml'): Scraper
 
 export function loadConfig(file = process.env.SCRAPER_CONFIG ?? 'config/scraper.config.yaml'): ScraperConfig {
   const abs = resolvePath(file);
-  return parseConfig(readYaml(abs), abs);
+  return applyLlmEnv(parseConfig(readYaml(abs), abs));
+}
+
+const LLM_PROVIDERS = ['openai', 'anthropic'] as const;
+/** Model used when the provider is switched by env and no model is given. */
+export const DEFAULT_MODEL: Record<(typeof LLM_PROVIDERS)[number], string> = {
+  openai: 'gpt-5.4-mini',
+  anthropic: 'claude-opus-5-5',
+};
+
+/**
+ * Env overrides for the LLM tiers, so provider and model can change without editing YAML:
+ *   LLM_PROVIDER / LLM_MODEL                       both tiers
+ *   LLM_CHEAP_PROVIDER / LLM_CHEAP_MODEL           cheap tier only (wins over the above)
+ *   LLM_SMART_PROVIDER / LLM_SMART_MODEL           smart tier only
+ * A provider switched without a model gets DEFAULT_MODEL for that provider, never the other provider's model.
+ */
+export function applyLlmEnv(config: ScraperConfig, env: NodeJS.ProcessEnv = process.env): ScraperConfig {
+  const val = (k: string) => env[k]?.trim() || undefined;
+  for (const tier of ['cheap', 'smart'] as const) {
+    const T = tier.toUpperCase();
+    const provider = val(`LLM_${T}_PROVIDER`) ?? val('LLM_PROVIDER');
+    const model = val(`LLM_${T}_MODEL`) ?? val('LLM_MODEL');
+    if (!provider && !model) continue;
+    const cfg = { ...config.llm[tier] };
+    if (provider) {
+      if (!(LLM_PROVIDERS as readonly string[]).includes(provider)) {
+        throw new ConfigError(`LLM_PROVIDER / LLM_${T}_PROVIDER must be one of ${LLM_PROVIDERS.join(', ')} (got "${provider}")`);
+      }
+      if (provider !== cfg.provider) {
+        cfg.provider = provider as (typeof LLM_PROVIDERS)[number];
+        cfg.model = DEFAULT_MODEL[provider as (typeof LLM_PROVIDERS)[number]];
+      }
+    }
+    if (model) cfg.model = model;
+    config.llm[tier] = cfg;
+  }
+  return config;
 }
 
 export function loadSites(file = process.env.SITES_CONFIG ?? 'config/sites.yaml'): SiteInput[] {

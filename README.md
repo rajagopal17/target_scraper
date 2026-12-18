@@ -8,7 +8,7 @@ deterministically with little LLM use. See [DESIGN.md](DESIGN.md) and [SPEC.md](
 ## Run with Docker
 
 ```powershell
-Copy-Item .env.example .env   # then set SCRAPER_API_KEY, POSTGRES_PASSWORD, OPENAI_API_KEY (and SESSION_KEY for login sites)
+Copy-Item .env.example .env   # then set SCRAPER_API_KEY, POSTGRES_PASSWORD, LLM_API_KEY (and SESSION_KEY for login sites)
 docker compose up -d --build  # starts postgres first, then the scraper once postgres is healthy
 curl http://localhost:8085/api/v1/health
 ```
@@ -208,7 +208,7 @@ npm run ui           # http://127.0.0.1:8095  (UI_PORT to change; bound to local
   locations split; ISO inverted names such as "Moldova, Republic of" normalised), sector, consultant type, source
   site, published month, engagement length and expertise, plus keyword search. Facet counts update as you filter.
 - **Ask AI**: describe what you need. Only the projects in the current filter go to `gpt-5.4-mini` (override with
-  `UI_LLM_MODEL`; uses `OPENAI_API_KEY` from `.env`), in batches of 120, capped at `UI_LLM_MAX_ROWS` (default
+  `UI_LLM_MODEL`; uses `LLM_API_KEY` from `.env`, OpenAI only), in batches of 120, capped at `UI_LLM_MAX_ROWS` (default
   1500). A token/cost estimate is shown before you send. Each match comes back with a fit score (1–3) and a reason.
 - **Selection**: tick projects (or "Select all matches"). The selection is kept per dataset in the browser.
   "Export selected CSV" downloads them with the `ai_fit` / `ai_reason` columns.
@@ -273,6 +273,13 @@ Tests: `npm --prefix ui test`.
   2026-12-12; the project's key has no `gpt-5` access). These are reasoning models, and reasoning tokens count
   against the output limit, so `maxOutputTokens` is 8000/16000 (not 2000/4000), with `reasoningEffort` set to
   none/low (`gpt-5.4-mini` rejects `minimal`). Pricing in the config is an estimate; check it against your contract.
+- **Provider, model and key from `.env`**: `LLM_PROVIDER` (`openai` | `anthropic`), `LLM_MODEL` and `LLM_API_KEY`
+  apply to both tiers; `LLM_CHEAP_*` / `LLM_SMART_*` (`_PROVIDER`, `_MODEL`, `_API_KEY`) override one tier. A provider
+  set without a model gets `gpt-5.4-mini` or `claude-opus-5-5`. The key is read per call, never stored in the config
+  (`OPENAI_API_KEY` still works for openai in older `.env` files). On
+  Claude, `reasoningEffort` none/minimal becomes effort `low`, the system prompt is cached, and Opus 5.5 / Sonnet 5.5
+  get server-side refusal fallbacks. Extraction, PDF enrich, `/projects/select` and topic naming all follow it; the
+  UI's own "Ask AI" (`ui/lib/select.mjs`) still calls OpenAI directly.
 - **Expired before LLM**: items whose listing deadline is already past are dropped before the LLM call, which saves
   tokens. The result is the same as in SPEC.
 - **Per-item cache**: unchanged listing items, keyed `item:<url>` in `page_cache`, skip detail fetches and LLM calls
