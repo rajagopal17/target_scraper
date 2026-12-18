@@ -6,6 +6,9 @@ api:
   rateLimit: { requestsPerMinute: 120, runsPerHour: 6, authFailuresPerMinute: 20, selectsPerHour: 20 }
   # POST /api/v1/projects/select ("Ask AI" for API callers). dailyUsd is a rolling 24 h cap across all keys.
   select: { enabled: true, dailyUsd: 2, maxRows: 1500, maxConcurrent: 2, timeoutSec: 180 }
+# Topics for Propper's Trending projects: run by the separate `topics` container only (docker-compose.yml).
+# TOPICS_ENABLED=false in .env turns them off; GET /api/v1/topics then returns no topics.
+topics: { enabled: true, schedule: "30 6 * * *", refitWeekday: 1, model: Xenova/all-MiniLM-L6-v2, minTopicSize: 5, topN: 10, dailyUsd: 0.1 }
 db:
   urlEnv: DATABASE_URL   # Postgres URL comes from this env var (set in .env / docker-compose)
   schema: public

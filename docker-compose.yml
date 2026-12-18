@@ -55,6 +55,41 @@ services:
     stop_grace_period: 60s
     restart: unless-stopped
 
+  # Topics for Propper's Trending projects (src/topics). Its own container with its own memory and CPU limits,
+  # so a crash or a slow job cannot reach the scraper API or a run. The scraper does not depend on it: stop or
+  # remove it and nothing else changes. TOPICS_ENABLED=false in .env makes it do nothing.
+  topics:
+    build:
+      context: .
+      target: runtime
+    image: target_scraper:latest
+    container_name: target_scraper_topics
+    command: ["node", "dist/topics/main.js", "daemon"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://scraper:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/target_scraper
+      TOPICS_ENABLED: ${TOPICS_ENABLED:-true}
+      LLM_MODE: ${LLM_MODE:-live}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      TZ: Asia/Kolkata
+    volumes:
+      - ./data:/app/data            # embedding model cache in data/models
+      - ./logs:/app/logs
+      - ./config:/app/config:ro
+      - ./extractor_context.md:/app/extractor_context.md:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 1536m
+    cpus: 1.0
+    healthcheck:
+      disable: true                 # the image's check calls the scraper API port, which this container does not serve
+    init: true
+    stop_grace_period: 30s
+    restart: unless-stopped
+
   # Throwaway Postgres for the test suite (data in RAM, gone when stopped).
   postgres-test:
     profiles: ["test"]
