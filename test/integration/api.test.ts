@@ -20,11 +20,11 @@ const listingProposal = {
   item_selector: 'table.results tbody tr', sort: 'newest_first',
   pagination: { type: 'next_button', selector: 'a.next', url_param_name: null, url_param_start: null },
   fields: {
-    project_name: { selector: 'td:nth-child(2) a', attr: 'text', formats: null },
-    related_url: { selector: 'td:nth-child(2) a', attr: 'href', formats: null },
-    location: { selector: 'td:nth-child(3)', attr: 'text', formats: null },
+    project_name: { selector: 'td:nth-child(2) a', attr: 'text', formats: [] },
+    related_url: { selector: 'td:nth-child(2) a', attr: 'href', formats: [] },
+    location: { selector: 'td:nth-child(3)', attr: 'text', formats: [] },
     deadline: { selector: 'td:nth-child(5)', attr: 'text', formats: ['dd MMM yyyy'] },
-    published_date: null, sector: null, expertise: null, consultant_type: { selector: 'td:nth-child(4)', attr: 'text', formats: null }, engagement_period_months: null,
+    published_date: { selector: '', attr: '', formats: [] }, sector: { selector: '', attr: '', formats: [] }, expertise: { selector: '', attr: '', formats: [] }, consultant_type: { selector: 'td:nth-child(4)', attr: 'text', formats: [] }, engagement_period_months: { selector: '', attr: '', formats: [] },
   },
   detail_open: 'when_needed', content_selector: 'main', landmark_selector: 'table.results', landmark_text: 'Consulting Opportunities', notes: 'tabular listing',
 };

@@ -1,12 +1,16 @@
 import { z } from 'zod';
 import type { FieldMapping, SkillFile } from './schema.js';
 
-/** Structured output the smart model returns when proposing an HTML listing recipe (discovery + self-heal). */
+/**
+ * Structured output the smart model returns when proposing an HTML listing recipe (discovery + self-heal).
+ * Field mappings use "" / [] for "not available" instead of null: Anthropic structured outputs allow at most
+ * 16 nullable/union parameters per schema, and 9 nullable mappings with 3 nullable members each were 36 of them.
+ */
 const MappingOut = z.object({
-  selector: z.string().nullable(),
-  attr: z.string().nullable(),
-  formats: z.array(z.string()).nullable(),
-}).nullable();
+  selector: z.string(),
+  attr: z.string(),
+  formats: z.array(z.string()),
+});
 
 export const ListingProposal = z.object({
   item_selector: z.string(),
@@ -38,9 +42,9 @@ export type ListingProposalT = z.infer<typeof ListingProposal>;
 
 export const LISTING_PROPOSAL_RULES = `Propose CSS selectors (standard CSS only, no :contains, no XPath) for a listing of opportunities.
 - item_selector: matches ONE element per opportunity (e.g. a table row or card), not headers.
-- field selectors are RELATIVE to the item element; attr is "text", "href" or an attribute name; null mapping = not available in the listing (the LLM will fill it later).
+- field selectors are RELATIVE to the item element; attr is "text", "href" or an attribute name; selector "" = not available in the listing (the LLM will fill it later).
 - related_url must point to the opportunity's own page or document (attr "href").
-- formats: luxon date formats for date fields as they appear (e.g. "dd MMM yyyy"), or null.
+- formats: luxon date formats for date fields as they appear (e.g. "dd MMM yyyy"), or [] when not a date field.
 - sort: newest_first / deadline_asc only if the listing is clearly ordered; otherwise unknown.
 - pagination: next_button (selector of the "next" link/button), url_param (query param name + start), load_more (button selector), scroll (more results load when scrolling to the bottom, no button), or none.
 - landmark_selector: a stable element that identifies this listing page (e.g. the results table or container).
@@ -52,7 +56,7 @@ export function proposalToListing(p: ListingProposalT): SkillFile['listing'] {
   const fields: Record<string, FieldMapping> = {};
   for (const [k, m] of Object.entries(p.fields)) {
     if (!m || !m.selector) { fields[k] = { fallback: 'llm' }; continue; }
-    const fm: FieldMapping = { selector: m.selector, attr: m.attr ?? (k === 'related_url' ? 'href' : 'text') };
+    const fm: FieldMapping = { selector: m.selector, attr: m.attr || (k === 'related_url' ? 'href' : 'text') };
     if (DATE_FIELDS.has(k)) { fm.parse = 'date'; if (m.formats?.length) fm.formats = m.formats; }
     if (k === 'engagement_period_months') fm.parse = 'months';
     if (!['project_name', 'related_url'].includes(k)) fm.fallback = 'llm';

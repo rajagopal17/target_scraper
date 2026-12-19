@@ -108,10 +108,10 @@ describe('drift handling (F14)', () => {
       item_selector: 'article.card', sort: 'unknown',
       pagination: { type: 'none', selector: null, url_param_name: null, url_param_start: null },
       fields: {
-        project_name: { selector: 'h2.card-title a', attr: 'text', formats: null },
-        related_url: { selector: 'h2.card-title a', attr: 'href', formats: null },
-        deadline: { selector: 'time', attr: 'text', formats: null },
-        location: null, published_date: null, sector: null, expertise: null, consultant_type: null, engagement_period_months: null,
+        project_name: { selector: 'h2.card-title a', attr: 'text', formats: [] },
+        related_url: { selector: 'h2.card-title a', attr: 'href', formats: [] },
+        deadline: { selector: 'time', attr: 'text', formats: [] },
+        location: { selector: '', attr: '', formats: [] }, published_date: { selector: '', attr: '', formats: [] }, sector: { selector: '', attr: '', formats: [] }, expertise: { selector: '', attr: '', formats: [] }, consultant_type: { selector: '', attr: '', formats: [] }, engagement_period_months: { selector: '', attr: '', formats: [] },
       },
       detail_open: 'never', content_selector: null, landmark_selector: '#list', landmark_text: 'Open tenders', notes: 'cards layout',
     };
