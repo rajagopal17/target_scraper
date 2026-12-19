@@ -1,19 +1,27 @@
 import OpenAI from 'openai';
 import { LlmTransportError } from '../core/errors.js';
+import { MISSING_KEY_HINT } from './keys.js';
 import type { ModelTransport, TransportRequest, TransportResponse } from './types.js';
 
 /** OpenAI Structured Outputs (`response_format: json_schema`, strict). Static system content first for prompt caching. */
 export class OpenAITransport implements ModelTransport {
   readonly provider = 'openai';
-  private readonly client: OpenAI;
+  private readonly clients = new Map<string, OpenAI>();
 
-  constructor(apiKey = process.env.OPENAI_API_KEY, timeoutMs = 120_000) {
-    this.client = new OpenAI({ apiKey: apiKey ?? 'missing', maxRetries: 0, timeout: timeoutMs });
+  /** `apiKey`: used when a request carries none (tests, scripts); normally the key comes per call from llm/keys.ts. */
+  constructor(private readonly apiKey?: string, private readonly timeoutMs = 120_000) {}
+
+  private clientFor(key: string): OpenAI {
+    let c = this.clients.get(key);
+    if (!c) this.clients.set(key, (c = new OpenAI({ apiKey: key, maxRetries: 0, timeout: this.timeoutMs })));
+    return c;
   }
 
   async call(req: TransportRequest): Promise<TransportResponse> {
+    const key = req.apiKey ?? this.apiKey;
+    if (!key) throw new LlmTransportError(`openai: ${MISSING_KEY_HINT}`, 401);
     try {
-      const res = await this.client.chat.completions.create(
+      const res = await this.clientFor(key).chat.completions.create(
         {
           model: req.model,
           messages: [

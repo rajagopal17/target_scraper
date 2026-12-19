@@ -20,11 +20,18 @@ llm:
   # than SPEC's 2000/4000 (a 10-item batch alone needs ~2.5k output tokens).
   # gpt-5.4-mini rejects reasoningEffort "minimal"; "none" is its lowest setting.
   cheap: { provider: openai, model: "gpt-5.4-mini", maxOutputTokens: 8000, reasoningEffort: none }
+  # Override from .env without editing this file: LLM_PROVIDER (openai | anthropic), LLM_MODEL and LLM_API_KEY for both
+  # tiers, or LLM_CHEAP_* / LLM_SMART_* (PROVIDER, MODEL, API_KEY) per tier. On anthropic, reasoningEffort
+  # none/minimal becomes Claude's lowest effort, "low".
   # The OpenAI project has no gpt-5 access (checked 2026-11-29); gpt-5.4-mini is the strongest model available to it.
   smart: { provider: openai, model: "gpt-5.4-mini", maxOutputTokens: 16000, reasoningEffort: low }
   pricing:                         # USD per 1M tokens, for cost estimates — verify against your contract
     "gpt-5-mini": { input: 0.25, cachedInput: 0.025, output: 2.0 }      # retired; kept to price older log rows
     "gpt-5.4-mini": { input: 0.75, cachedInput: 0.075, output: 4.5 }   # estimate — not verified
+    # Anthropic list prices (2026-11). Cache writes cost 1.25x input and are counted here at the input price.
+    "claude-opus-5-5": { input: 4.0, cachedInput: 0.20, output: 20.0 }
+    "claude-sonnet-5-5": { input: 2.0, cachedInput: 0.10, output: 10.0 }
+    "claude-haiku-5-5": { input: 0.10, cachedInput: 0.01, output: 0.50 }  # cachedInput assumed 10% of input; up to 100K-token prompts
 budgets:
   perSiteDefault:
     listingPages: 10

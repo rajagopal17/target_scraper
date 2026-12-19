@@ -49,6 +49,8 @@ export interface TransportRequest {
   schemaName: string;
   maxOutputTokens: number;
   reasoningEffort?: ReasoningEffort;
+  /** Provider key for this call (see llm/keys.ts); the transport's own default when absent. */
+  apiKey?: string;
   signal?: AbortSignal;
 }
 

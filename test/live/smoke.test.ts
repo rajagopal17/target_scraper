@@ -4,9 +4,9 @@ import { silentLogger } from '../../src/log/logger.js';
 
 /**
  * F18 layer 3 — live smoke (manual / nightly): real network + real LLM, 1 listing page per site, 20k-token budget.
- * Requires OPENAI_API_KEY and an APPROVED skill for each site in the configured DB (run discovery + approve first).
+ * Requires LLM_API_KEY (or OPENAI_API_KEY) and an APPROVED skill for each site in the configured DB (run discovery + approve first).
  */
-const live = process.env.LIVE === '1' && !!process.env.OPENAI_API_KEY;
+const live = process.env.LIVE === '1' && !!(process.env.LLM_API_KEY || process.env.OPENAI_API_KEY);
 
 describe.skipIf(!live)('live smoke', () => {
   for (const siteId of ['adb_cms', 'unwomen_pi']) {

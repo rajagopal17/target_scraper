@@ -10,6 +10,7 @@ import type { Repository } from '../db/repository.js';
 import { sha256 } from '../extract/dedup.js';
 import type { Logger } from '../log/logger.js';
 import type { SecretRegistry } from '../security/credentials.js';
+import { llmApiKey } from './keys.js';
 import type {
   LlmCallContext, LlmProvider, LlmRequest, LlmResult, LlmUsage, ModelTransport, Tier, TransportResponse,
   ReasoningEffort,
@@ -180,7 +181,7 @@ export class LlmService implements LlmProvider {
       try {
         const res = await transport.call({
           model: tier.model, system: req.system, user: req.user, jsonSchema, schemaName: req.schemaName,
-          maxOutputTokens: maxOut, reasoningEffort: tier.reasoningEffort, signal,
+          maxOutputTokens: maxOut, reasoningEffort: tier.reasoningEffort, apiKey: llmApiKey(req.tier, tier.provider), signal,
         });
         if (this.mode === 'record') {
           await mkdir(this.fixturesDir, { recursive: true });
