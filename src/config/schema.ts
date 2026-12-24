@@ -75,7 +75,7 @@ export const ScraperConfigSchema = z.object({
    */
   topics: z.object({
     enabled: z.boolean().default(true),
-    schedule: z.string().min(1).default('30 6 * * *'),     // after the scrape; waits while a run is still going
+    schedule: z.string().min(1).default('30 5 * * *'),     // after the scrape; waits while a run is still going
     refitWeekday: z.number().int().min(0).max(6).default(1), // 1 = Monday: full re-fit; other days only assign new calls
     model: z.string().min(1).default('Xenova/all-MiniLM-L6-v2'),
     minTopicSize: z.number().int().min(2).default(5),

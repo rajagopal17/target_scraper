@@ -51,7 +51,7 @@ The context file is read at runtime, so it can change without code changes. Its 
 | D4c | Audit | Sidecar tables: `project_sources`, `project_versions`, `extraction_log`, `extraction_review`, `runs`, `site_runs` | Traceability without changing the output format |
 | D5 | Guardrails | Per-site budgets in skill file, bounded by global hard caps (see §6). Circuit breaker per site | Prevent token burn and runaway loops |
 | D6 | LLM | `LlmProvider` adapter, two tiers (**cheap** / **smart**). **OpenAI** now, Anthropic later via config. Structured JSON output validated against schema | Vendor flexibility, cost control |
-| D7 | Integration | Separate microservice, **REST API**, built-in **node-cron** (default daily 06:00 IST), single-run lock, API-key auth, Dockerfile | Isolation from host app; simple ops |
+| D7 | Integration | Separate microservice, **REST API**, built-in **node-cron** (default daily 05:00 IST), single-run lock, API-key auth, Dockerfile | Isolation from host app; simple ops |
 | D8 | Alerts | **Logs + API only**; `GET /attention` aggregates items needing a human | User choice; no extra credentials |
 | D9 | Attachments | PDF reading **opt-in per site**: only for included projects missing fields; ≤1 PDF, first 3 pages, local text extraction, no OCR, in-memory | Biggest token-burn risk, tightly capped |
 | D10 | Discovery tiers | Prefer: 1) API/RSS → 2) site's own JSON/XHR → 3) static HTML → 4) full browser interaction | Cheaper and more stable recipes |
@@ -182,6 +182,6 @@ Push notifications, cross-site dedup/merge, OCR, CAPTCHA handling, a UI (the hos
 ## 11. Open items
 
 - Confirm the host project's secrets store (default provider: env vars).
-- Confirm the run frequency (default: daily 06:00 IST).
+- Confirm the run frequency (default: daily 05:00 IST).
 - Pin the OpenAI model names for the cheap and smart tiers at build time.
 - DevelopmentAid ToS / member export options.
