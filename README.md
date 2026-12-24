@@ -44,6 +44,23 @@ docker compose up -d scraper
 ```
 API docs: `http://localhost:8085/api/v1/docs`. Every route except `/health` and `/docs` needs header `x-api-key`.
 
+## Run without Docker (Node and pm2)
+
+Needs Node 22 or newer, Postgres 16 or newer with an empty `target_scraper` database, and pm2 (`npm install -g pm2`).
+In `.env`, set the same values as for Docker plus `DATABASE_URL=postgres://<user>:<password>@127.0.0.1:5432/target_scraper`.
+
+```bash
+npm ci && npm run build
+npx playwright install chromium     # only for sites read in a browser, and grants.gov's CSV download
+pm2 start ecosystem.config.cjs      # target-scraper (API and daily run) and target-scraper-topics (Trending projects)
+pm2 save
+```
+
+To update: `git pull && npm ci && npm run build && pm2 startOrReload ecosystem.config.cjs`. Topics are grouped by
+themselves the first time; `node --env-file=.env dist/topics/main.js refit` does it by hand. Under pm2 the API
+listens on this machine only; set `HOST=0.0.0.0` when starting pm2 to change that, with TLS in front.
+Do not run the pm2 and Docker versions at the same time on one database.
+
 ## Calling the API from another program
 
 The REST API (`/api/v1`, OpenAPI at `/api/v1/docs`) is the supported way for other programs to use the scraper.
@@ -61,7 +78,7 @@ SCRAPER_API_KEYS=reporting:read:<key1>;pipeline:run:<key2>
 | Scope | Can call |
 |---|---|
 | `read` | every `GET`: projects, CSV export, runs, sites, skills, review, attention, usage; `POST /projects/select/estimate` |
-| `run` | `read` + `POST /runs`, `POST /sites/:id/discover` and `POST /projects/select` (these spend LLM tokens) |
+| `run` | `read` + `POST /runs`, `POST /runs/:id/stop`, `POST /runs/:id/restart`, `POST /sites/:id/discover` and `POST /projects/select` (these spend LLM tokens) |
 | `admin` | everything: sites, skill approve/reject, review/attention resolve. `SCRAPER_API_KEY` is this key, named `admin` |
 
 **2. Call it.** Send the key in `x-api-key`. Optionally send your own `x-request-id` (8–64 of `A-Z a-z 0-9 . _ -`);
@@ -80,6 +97,13 @@ const { items, total } = await api.listProjects({ status: 'active', q: 'evaluati
 const { runId } = await new TargetScraperClient({ baseUrl: 'http://127.0.0.1:8085', apiKey: process.env.SCRAPER_RUN_KEY! })
   .runNow({ siteIds: ['ungm'] });                       // 202; poll with waitForRun(runId)
 ```
+
+**Stop and restart a run** (run scope). `POST /runs/:id/stop` answers 202 at once; the run then ends as `aborted`
+at its next step and keeps the calls it has saved. `POST /runs/:id/restart` stops it and starts it again with the
+same sites and options, answering `{ "runId": "<new run>" }` (`null` if the old run is still stopping after 20
+seconds; the new one starts once it has). The cooldown still applies, so sites that already finished are not read
+again unless the run was forced. A finished run gives 409 `CONFLICT`. A restart counts towards `runsPerHour`; a
+stop does not.
 
 **Ask AI** (`POST /projects/select`, run scope): the LLM picks the projects that fit a plain-language need, from
 the projects matching `filter` (same fields as `GET /projects`, default `status=active`), optionally narrowed to
@@ -151,7 +175,7 @@ docker compose --profile test run --rm test
 1. `POST /api/v1/sites/:id/discover` → `202 {runId}`. The draft and dry-run report appear in `GET /api/v1/attention`.
 2. Review `GET /api/v1/skills/:id/1`: sample rows, exclusions, fill rates, items to confirm by eye.
 3. `POST /api/v1/skills/:id/1/approve {"approvedBy":"you"}`
-4. `POST /api/v1/runs {"siteIds":["id"],"dryRun":true}` → inspect → scheduled runs take over (daily 06:00 IST).
+4. `POST /api/v1/runs {"siteIds":["id"],"dryRun":true}` → inspect → scheduled runs take over (daily 05:00 IST).
 5. Commit the fixtures saved under `test/fixtures/<id>/`.
 
 CLI inside the container: `docker compose exec scraper node dist/cli.js discover --site adb_cms`
@@ -181,7 +205,7 @@ scraper's own LLM names each new topic (purpose `topic_name`, run id `topics:<ru
 
 - **Its own container,** `topics` in docker-compose.yml (1.5 GB memory, 1 CPU). The scraper does not depend
   on it: stop or remove it and nothing else changes. It waits while a scraper run is going.
-- **Schedule:** `topics.schedule` (default 06:30): a full re-fit on `topics.refitWeekday` (Monday), otherwise
+- **Schedule:** `topics.schedule` (default 05:30): a full re-fit on `topics.refitWeekday` (Monday), otherwise
   newly found calls go to the nearest topic. The first re-fit runs when the container starts with no topics.
   Topics that match last week's keep their id and name.
 - **Own tables** (`topic_runs`, `topic_topics`, `topic_members`, `topic_embeddings`) and own migrations

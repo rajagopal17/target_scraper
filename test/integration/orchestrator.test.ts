@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RunInProgressError } from '../../src/core/errors.js';
+import { ConflictError, LlmTransportError, NotFoundError, RunInProgressError } from '../../src/core/errors.js';
 import { parseSkillYaml } from '../../src/skills/schema.js';
 import type { SiteInput } from '../../src/config/schema.js';
 import { ADB_SITE, adbPages, fixture, makeTestApp, runAndWait, testConfig, UNW_SITE } from '../helpers/app.js';
@@ -59,6 +59,77 @@ describe('run orchestrator (F15)', () => {
     expect(await app.repo.currentLock()).toBeNull();
     const run = (await app.repo.getRun(runId))!;
     expect(['aborted', 'completed_with_errors', 'completed']).toContain(run.status);
+  });
+
+  /** A run held at its first model call, with a second site after it. */
+  async function heldRun(cutOff = false) {
+    let release!: () => void;
+    let reached!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const atModel = new Promise<void>((r) => { reached = r; });
+    const app = await makeTestApp({ pages: adbPages(), sites: [ADB_SITE, UNW_SITE], respond: (req) => {
+      reached();
+      // The real model clients fail the call when the run's signal aborts; the scripted one has to be told to.
+      return gate.then(() => (cutOff ? new LlmTransportError('Request was aborted.') : classifyFromPrompt(req.user))) as never;
+    } });
+    await app.approveSkillFile('adb_cms', 'adb_cms/skill.yaml');
+    const { runId } = await app.orchestrator.startRun({ trigger: 'cron', siteIds: ['adb_cms', 'unwomen_pi'] });
+    await atModel;
+    return { app, runId, release };
+  }
+
+  it('stop ends the run as aborted, starts no later site, blames no site and frees the lock', async () => {
+    const { app, runId, release } = await heldRun(true);
+    const before = (await app.repo.getSite('adb_cms'))!.status;
+    await app.orchestrator.stopRun(runId, 'propper');
+    await app.orchestrator.stopRun(runId, 'propper'); // asking twice is harmless
+    release();
+    await app.orchestrator.waitForRun(runId);
+    const run = (await app.repo.getRun(runId))!;
+    expect(run.status).toBe('aborted');
+    expect((run.site_runs as SiteRun[]).map((s) => s.status)).toEqual(['aborted', 'aborted']);
+    expect((await app.repo.getSite('adb_cms'))!.status).toBe(before);
+    expect(await app.repo.listAttention(false)).toEqual([]);
+    expect(await app.repo.query('SELECT * FROM extraction_review')).toEqual([]);
+    expect(await app.repo.currentLock()).toBeNull();
+    const audit = await app.repo.query("SELECT actor FROM audit_log WHERE event = 'run_stop_requested'");
+    expect(audit).toEqual([{ actor: 'propper' }]);
+    await expect(app.orchestrator.stopRun(runId)).rejects.toBeInstanceOf(ConflictError);
+    await expect(app.orchestrator.stopRun('no-such-run')).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('restart stops the run and starts the same sites again', async () => {
+    const { app, runId, release } = await heldRun();
+    const again = app.orchestrator.restartRun(runId, 'propper');
+    release();
+    const { runId: next } = await again;
+    expect(next).not.toBeNull();
+    expect(next).not.toBe(runId);
+    await app.orchestrator.waitForRun(next!);
+    expect((await app.repo.getRun(runId))!.status).toBe('aborted');
+    const run = (await app.repo.getRun(next!))!;
+    expect(run.trigger).toBe('api');
+    expect((run.site_runs as SiteRun[]).map((s) => s.site_id).sort()).toEqual(['adb_cms', 'unwomen_pi']);
+    expect((run.site_runs as SiteRun[]).find((s) => s.site_id === 'adb_cms')!.status).toBe('ok');
+    await expect(app.orchestrator.restartRun(runId)).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it('a slow stop does not hold the restart answer up; the new run still follows', async () => {
+    const { app, runId, release } = await heldRun();
+    expect(await app.orchestrator.restartRun(runId, 'propper', 1)).toEqual({ runId: null });
+    release();
+    await expect.poll(async () => (await app.repo.listRuns(5)).length, { timeout: 5000 }).toBe(2);
+    await app.orchestrator.waitForRun();
+  });
+
+  it('clears a run left "running" by a crash, but not one another process still holds', async () => {
+    const app = await makeTestApp({ pages: adbPages() });
+    await app.repo.createRun({ id: 'left-over', trigger: 'cron', dryRun: false, contextHash: 'x' });
+    await app.repo.acquireLock('left-over', 60_000);
+    await expect(app.orchestrator.stopRun('left-over')).rejects.toBeInstanceOf(ConflictError);
+    await app.repo.releaseLock('left-over');
+    await app.orchestrator.stopRun('left-over');
+    expect((await app.repo.getRun('left-over'))!.status).toBe('aborted');
   });
 
   it('run-level token cap stops later sites (skipped)', async () => {

@@ -1,7 +1,7 @@
 import type { ExtractionContext } from '../config/context.js';
 import type { ScraperConfig, Site } from '../config/schema.js';
 import type { BudgetGuard } from '../core/budget.js';
-import { BudgetExceededError, LlmGuardError, LlmTransportError, ReplayMissError, SchemaInvalidError } from '../core/errors.js';
+import { AbortedError, BudgetExceededError, LlmGuardError, LlmTransportError, ReplayMissError, SchemaInvalidError } from '../core/errors.js';
 import {
   emptyCounts, nowIso, type Counts, type ItemOutcome, type Project12, type ProjectFields, type ReviewReason,
 } from '../core/types.js';
@@ -180,6 +180,8 @@ export async function processCandidates(deps: PipelineDeps, input: PipelineInput
       result = await classifyBatch(llm, system, today, inputs, { runId, siteId: site.id, skillVersion: skill?.version, budget });
     } catch (e) {
       if (e instanceof BudgetExceededError) { budgetError = e; break; }
+      // Someone stopped the run mid-call: these items did not fail, so they are not sent to review.
+      if (budget?.signal.aborted && budget.signal.reason instanceof AbortedError) throw budget.signal.reason;
       const reason: ReviewReason = e instanceof SchemaInvalidError ? 'schema_invalid' : 'parse_error';
       if (!(e instanceof SchemaInvalidError || e instanceof LlmTransportError || e instanceof LlmGuardError || e instanceof ReplayMissError)) throw e;
       logger.warn({ siteId: site.id, err: (e as Error).message }, 'llm batch failed; routing to review');

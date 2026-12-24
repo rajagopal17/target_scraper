@@ -24,13 +24,16 @@ export interface ServerOptions {
 }
 
 /** Routes that start browser work and spend LLM tokens. Everything else that writes is admin. */
-const RUN_ROUTES = new Set([`POST ${PREFIX}/runs`, `POST ${PREFIX}/sites/:id/discover`]);
+const RUN_ROUTES = new Set([`POST ${PREFIX}/runs`, `POST ${PREFIX}/runs/:id/restart`, `POST ${PREFIX}/sites/:id/discover`]);
+/** Ends a run: run scope, but never held back by the hourly limit on starting runs. */
+const STOP_ROUTE = `POST ${PREFIX}/runs/:id/stop`;
 /** Spends LLM tokens without browser work: run scope, its own hourly limit and USD cap. */
 const SELECT_ROUTE = `POST ${PREFIX}/projects/select`;
 const ESTIMATE_ROUTE = `POST ${PREFIX}/projects/select/estimate`;
 function requiredScope(method: string, route: string | undefined): Scope {
   if (method === 'GET' || method === 'HEAD') return 'read';
   if (`${method} ${route}` === ESTIMATE_ROUTE) return 'read'; // no LLM call
+  if (`${method} ${route}` === STOP_ROUTE) return 'run';
   return RUN_ROUTES.has(`${method} ${route}`) || `${method} ${route}` === SELECT_ROUTE ? 'run' : 'admin';
 }
 const REQUEST_ID = /^[A-Za-z0-9._-]{8,64}$/;
@@ -107,7 +110,7 @@ export async function buildServer(app: App, opts: ServerOptions = {}): Promise<F
   await f.register(swagger, {
     openapi: {
       info: { title: 'target_scraper', version: VERSION, description: 'Procurement opportunity scraper microservice' },
-      components: { securitySchemes: { apiKey: { type: 'apiKey', name: 'x-api-key', in: 'header', description: 'Scopes: read (GET), run (POST /runs, /sites/:id/discover), admin (all other writes)' } } },
+      components: { securitySchemes: { apiKey: { type: 'apiKey', name: 'x-api-key', in: 'header', description: 'Scopes: read (GET), run (POST /runs, /runs/:id/stop, /runs/:id/restart, /sites/:id/discover), admin (all other writes)' } } },
       security: [{ apiKey: [] }],
     },
   });
@@ -281,6 +284,12 @@ export async function buildServer(app: App, opts: ServerOptions = {}): Promise<F
     if (!r) throw new NotFoundError(`run ${req.params.id}`);
     return r;
   });
+  f.post<{ Params: { id: string } }>(`${PREFIX}/runs/:id/stop`, async (req, reply) => {
+    await orchestrator.stopRun(req.params.id, who.get(req)?.name);
+    return reply.code(202).send({ runId: req.params.id, stopping: true });
+  });
+  f.post<{ Params: { id: string } }>(`${PREFIX}/runs/:id/restart`, async (req, reply) =>
+    reply.code(202).send(await orchestrator.restartRun(req.params.id, who.get(req)?.name)));
 
   // ---- projects ----
   f.get(`${PREFIX}/projects`, async (req) => repo.queryProjects(parse(ProjectQuery, req.query)));

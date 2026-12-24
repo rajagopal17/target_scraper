@@ -56,6 +56,21 @@ describe('API guardrails', () => {
     expect((await f.inject({ method: 'POST', url: '/api/v1/runs', headers: run, payload: { dryRun: true } })).statusCode).toBe(429);
   });
 
+  it('stop and restart: run scope, plain refusals, and a stop is never held back by the runs-per-hour limit', async () => {
+    const { f, app } = await server({ limits: { runsPerHour: 1 } });
+    const post = (url: string, key: string) => f.inject({ method: 'POST', url: `/api/v1${url}`, headers: { 'x-api-key': key } });
+    expect((await post('/runs/x/stop', READ)).statusCode).toBe(403);
+    expect((await post('/runs/x/restart', READ)).statusCode).toBe(403);
+    const started = await f.inject({ method: 'POST', url: '/api/v1/runs', headers: { 'x-api-key': RUN }, payload: { dryRun: true, siteIds: ['adb_cms'] } });
+    const id = started.json().runId as string;
+    await app.orchestrator.waitForRun(id);
+    expect((await post(`/runs/${id}/restart`, RUN)).statusCode).toBe(429); // a restart starts a run
+    const done = await post(`/runs/${id}/stop`, RUN);
+    expect(done.statusCode).toBe(409);
+    expect(done.json().error.code).toBe('CONFLICT');
+    expect((await post('/runs/no-such-run/stop', RUN)).json().error.code).toBe('NOT_FOUND');
+  });
+
   it('throttles repeated bad keys from one address', async () => {
     const { f } = await server({ limits: { authFailuresPerMinute: 2 } });
     const bad = { 'x-api-key': 'guess' };

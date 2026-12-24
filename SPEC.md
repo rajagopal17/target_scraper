@@ -75,7 +75,7 @@ target_scraper/
 ### `config/scraper.config.yaml`
 ```yaml
 timezone: Asia/Kolkata
-schedule: "0 6 * * *"            # cron, in timezone above
+schedule: "0 5 * * *"            # cron, in timezone above
 api:
   port: 8085
   apiKeyEnv: SCRAPER_API_KEY

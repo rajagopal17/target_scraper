@@ -25,7 +25,7 @@ import type { SkillStore } from '../skills/store.js';
 import type { ExecuteResult } from '../skills/types.js';
 import { BudgetGuard, RunBudget } from './budget.js';
 import {
-  AbortedError, AuthFailedError, BudgetExceededError, CredentialMissingError, DriftError, RunInProgressError, SiteBlockedError,
+  AbortedError, AuthFailedError, BudgetExceededError, ConflictError, CredentialMissingError, NotFoundError, DriftError, RunInProgressError, SiteBlockedError,
 } from './errors.js';
 import { emptyCounts, nowIso, type Counts, type RunStatus, type SiteRunStatus } from './types.js';
 
@@ -66,11 +66,13 @@ export interface SiteSummary {
   error?: string;
 }
 
+/** How long a restart waits for the old run to stop before it answers; the new run still starts after it. */
+const RESTART_WAIT_MS = 20_000;
 const SKIP_STATUSES = new Set(['blocked', 'needs_manual_login', 'auth_failed']);
 const ERROR_STATUSES = new Set<SiteRunStatus>(['error', 'budget_exceeded', 'auth_failed', 'needs_manual_login', 'drift_stopped', 'blocked']);
 
 export class Orchestrator {
-  private active: { runId: string; promise: Promise<void>; controller: AbortController } | null = null;
+  private active: { runId: string; opts: RunOptions; promise: Promise<void>; controller: AbortController } | null = null;
   /** Set while startRun awaits the database, so a second caller is refused before the first has a lock. */
   private starting = false;
 
@@ -90,8 +92,7 @@ export class Orchestrator {
     this.starting = true;
     let locked = false;
     try {
-      const staleMs = (config.budgets.globalCaps.wallClockSecPerRun + 300) * 1000;
-      const { tookOver } = await this.d.repo.acquireLock(runId, staleMs);
+      const { tookOver } = await this.d.repo.acquireLock(runId, this.staleMs(config));
       locked = true;
       if (tookOver) {
         this.d.logger.warn({ runId, previous: tookOver }, 'stale run lock taken over');
@@ -115,12 +116,61 @@ export class Orchestrator {
         await this.d.repo.releaseLock(runId).catch((e) => this.d.logger.error({ runId, err: (e as Error).message }, 'could not release run lock'));
         this.active = null;
       });
-    this.active = { runId, promise, controller };
+    this.active = { runId, opts, promise, controller };
     return { runId };
   }
 
   async waitForRun(runId?: string): Promise<void> {
     if (this.active && (!runId || this.active.runId === runId)) await this.active.promise;
+  }
+
+  /**
+   * Stops a run: the current site ends at its next step, later sites are not started, and the run ends `aborted`.
+   * Calls already saved stay. Returns at once; the run ends in the background.
+   */
+  async stopRun(runId: string, by?: string): Promise<void> {
+    const a = this.active;
+    if (a?.runId === runId) {
+      if (a.controller.signal.aborted) return; // already stopping
+      await this.d.audit.record({ event: 'run_stop_requested', runId, ...(by ? { actor: by } : {}), details: {} });
+      a.controller.abort(new AbortedError());
+      return;
+    }
+    const run = await this.d.repo.getRun(runId);
+    if (!run) throw new NotFoundError(`run ${runId}`);
+    if (run.status !== 'running') throw new ConflictError('this run has already finished');
+    // Still "running" in the database but not here: another process has it, or the service died part-way.
+    const lock = await this.d.repo.currentLock();
+    if (lock?.run_id === runId && Date.now() - Date.parse(lock.acquired_at) < this.staleMs(this.d.loadConfig())) {
+      throw new ConflictError('this run was started outside this service, or the service restarted during it; stop it where it was started, or wait for its lock to expire');
+    }
+    await this.d.audit.record({ event: 'run_stop_requested', runId, ...(by ? { actor: by } : {}), details: { left_over: true } });
+    await this.d.repo.finishRun(runId, 'aborted', { error: 'the scraper stopped before this run finished' });
+    await this.d.repo.releaseLock(runId);
+  }
+
+  /**
+   * Stops the running run, then starts it again with the same sites and options. The cooldown still applies, so a
+   * site that already finished is not scraped (or paid for) twice, unless the run was started with `force`.
+   * `runId` is null when the old run is still stopping after `waitMs`: the new run then starts once it has.
+   */
+  async restartRun(runId: string, by?: string, waitMs = RESTART_WAIT_MS): Promise<{ runId: string | null }> {
+    const a = this.active;
+    if (a?.runId !== runId) {
+      if (!(await this.d.repo.getRun(runId))) throw new NotFoundError(`run ${runId}`);
+      throw new ConflictError('only a run that is going in this service can be restarted');
+    }
+    if (a.controller.signal.aborted) throw new ConflictError('this run is already stopping');
+    await this.stopRun(runId, by);
+    const next = a.promise.then(() => this.startRun({ ...a.opts, trigger: 'api' }));
+    next.catch((e) => this.d.logger.error({ runId, err: (e as Error).message }, 'could not start the run again'));
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<{ runId: null }>((r) => { timer = setTimeout(() => r({ runId: null }), waitMs); });
+    try { return await Promise.race([next, late]); } finally { clearTimeout(timer); }
+  }
+
+  private staleMs(config: ScraperConfig): number {
+    return (config.budgets.globalCaps.wallClockSecPerRun + 300) * 1000;
   }
 
   /** SIGTERM: abort the current site, record `aborted`, release the lock. */
@@ -319,10 +369,12 @@ export class Orchestrator {
       }
     } catch (e) {
       error = (e as Error).message;
-      if (e instanceof BudgetExceededError) {
+      if (e instanceof AbortedError || signal.aborted) {
+        status = 'aborted'; // stopped on purpose: never recorded as a problem with the site
+      } else if (e instanceof BudgetExceededError) {
         if (e.scope === 'run') runBudget.stopped = true;
-        status = signal.aborted ? 'aborted' : 'budget_exceeded';
-        if (status === 'budget_exceeded') await repo.upsertAttention('budget_exceeded', site.id, null, `${site.id}: ${error}`);
+        status = 'budget_exceeded';
+        await repo.upsertAttention('budget_exceeded', site.id, null, `${site.id}: ${error}`);
       } else if (e instanceof SiteBlockedError) {
         status = site.auth === 'none' ? 'blocked' : 'needs_manual_login';
         await repo.setSiteStatus(site.id, status === 'blocked' ? 'blocked' : 'needs_manual_login');
@@ -337,8 +389,6 @@ export class Orchestrator {
         await repo.upsertAttention('drift_stopped', site.id, null, site.kind === 'csv_feed'
           ? `${site.id}: ${error}. Update src/feeds/grants-gov.ts to match the site.`
           : `${site.id} ${e.driftClass} drift: ${error}. Trigger POST /api/v1/sites/${site.id}/discover for a new draft.`);
-      } else if (e instanceof AbortedError || signal.aborted) {
-        status = 'aborted';
       } else {
         status = 'error';
         log.error({ err: error, stack: (e as Error).stack }, 'site failed');
